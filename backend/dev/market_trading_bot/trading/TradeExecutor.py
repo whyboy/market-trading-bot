@@ -1,6 +1,8 @@
 """纯内存模拟调仓；账户持久化由 AccountService 负责。"""
+from datetime import datetime
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP
 from market_trading_bot.strategy.StrategyData import StrategyData
+from zoneinfo import ZoneInfo
 
 
 class TradeExecutor:
@@ -81,7 +83,8 @@ class TradeExecutor:
                     position['sellable'] += quantity
                 fills.append({'fill_id': order['order_id'], 'order_id': order['order_id'],
                               'symbol': symbol, 'side': side, 'quantity': quantity,
-                              'price': str(price), 'amount': str(amount), 'commission': str(fee)})
+                              'price': str(price), 'amount': str(amount), 'commission': str(fee),
+                              'executed_at': datetime.now(ZoneInfo('Asia/Shanghai')).isoformat()})
         positions = {symbol: position for symbol, position in positions.items() if position['quantity']}
         equity = self.money(cash + sum(prices[symbol] * position['quantity'] for symbol, position in positions.items()))
         return {'date': day, 'cash': str(self.money(cash)), 'positions': positions,

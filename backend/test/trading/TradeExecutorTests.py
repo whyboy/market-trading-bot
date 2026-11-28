@@ -1,10 +1,21 @@
 """验证模拟资金守恒、恢复、并发去重和失败重跑，不访问外部行情。"""
 import unittest
+from datetime import datetime
 from decimal import Decimal
 from TradeExecutorFixture import TradeExecutorFixture
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 
 class TradeExecutorTests(TradeExecutorFixture, unittest.TestCase):
+    def test_fill_records_execution_time(self):
+        executed_at = datetime(2026, 11, 20, 14, 35, 12, tzinfo=ZoneInfo('Asia/Shanghai'))
+        with patch('market_trading_bot.trading.TradeExecutor.datetime') as clock:
+            clock.now.return_value = executed_at
+            result = self.rebalance(self.signal(), self.executor, 10000)
+        self.assertEqual(result['fills'][0]['executed_at'], executed_at.isoformat())
+        clock.now.assert_called_once_with(ZoneInfo('Asia/Shanghai'))
+
     def test_t_plus_one_positions_remain_locked_on_non_trading_days(self):
         account = {'date': '2026-11-20', 'cash': '1000',
                    'positions': {'A': {'quantity': 900, 'sellable': 0}}}
