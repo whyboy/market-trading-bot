@@ -345,7 +345,7 @@ class TaskSchedulerTests(unittest.TestCase):
             task_class.return_value.start.assert_called_once()
             self.assertEqual(task_class.call_args.args[4]['previous_trading_day'], date(2026, 11, 19))
             self.calendar.assert_called_once()
-            self.current += timedelta(days=1)
+            self.current += timedelta(days=4)
             self.scheduler._start_summary()
             self.assertEqual(task_class.call_count, 2)
             self.assertEqual(self.scheduler.calendar_context['day'], self.current.date())
@@ -357,7 +357,7 @@ class TaskSchedulerTests(unittest.TestCase):
             self.scheduler._start_valuation()
             self.scheduler._start_summary()
         valuation.assert_called_once()
-        summary.assert_called_once()
+        summary.assert_not_called()
         self.assertEqual(self.scheduler.calendar_context['day'], self.current.date())
         self.calendar.assert_called_once()
 

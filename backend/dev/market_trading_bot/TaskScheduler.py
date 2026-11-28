@@ -247,7 +247,7 @@ class TaskScheduler:
             self.valuation_lock.release()
 
     def _start_summary(self, scheduled_day=None, report_time=None):
-        """每天启动一次日报，前一天任务未结束时不重叠执行。"""
+        """交易日启动一次日报，前一天任务未结束时不重叠执行。"""
         if not self.summary_lock.acquire(blocking=False):
             return
         try:
@@ -260,7 +260,7 @@ class TaskScheduler:
                 return
             context = self._trading_day_context(day)
             if (self.stop_event.is_set() or self.now().date() != day
-                    or context is None):
+                    or context is None or not context['is_trading_day']):
                 return
             configs = {key: config for key, config in self.configs.items()
                        if report_time is None or config['schedule'].get('report_time', '15:10') == report_time}

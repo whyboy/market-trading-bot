@@ -68,7 +68,7 @@ class AfterHoursTradingTests(unittest.TestCase):
                     self.assertEqual(snapshot.quote_time.date(), expected)
                     self.assertLess(snapshot.history[-1].date, expected)
 
-    def test_configured_weekend_skips_trade_but_runs_reports(self):
+    def test_configured_weekend_skips_trade_and_report_but_runs_valuation(self):
         with patch('market_trading_bot.notification.PushClient.PushClient.send', return_value='receipt') as send:
             scheduler = TaskScheduler(self.root)
             scheduler.start()
@@ -91,9 +91,7 @@ class AfterHoursTradingTests(unittest.TestCase):
                 self.assertTrue(scheduler.valuation_task.completed)
                 self.current = self.current.replace(minute=32)
                 scheduler._start_summary(report_time='19:32')
-                scheduler.summary_task.thread.join(timeout=5)
-                self.assertTrue(scheduler.summary_task.completed)
-                self.assertEqual(send.call_count, 1)
-                self.assertIn('每日收益总结', send.call_args.args[0])
+                self.assertIsNone(scheduler.summary_task)
+                send.assert_not_called()
             finally:
                 scheduler.stop()
