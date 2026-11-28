@@ -141,7 +141,7 @@ class TaskScheduler:
                     return
                 self.calendar_context = context
                 if not context['is_trading_day']:
-                    logging.getLogger(__name__).info('%s 非交易日，使用最近交易日收盘价', today)
+                    logging.getLogger(__name__).info('%s 非交易日，跳过调仓', today)
                 return
         finally:
             self.calendar_lock.release()
@@ -167,7 +167,10 @@ class TaskScheduler:
     def _start_trades(self, strategy_id, day=None):
         """为启用账户启动独立交易任务，跳过仍在运行的账户。"""
         today = self.now().date()
-        if self.stop_event.is_set() or (day is not None and day != today) or self._trading_day_context(today) is None:
+        if self.stop_event.is_set() or (day is not None and day != today):
+            return
+        context = self._trading_day_context(today)
+        if context is None or not context['is_trading_day']:
             return
         with self.tasks_lock:
             if self.stop_event.is_set() or self.now().date() != today:
@@ -244,7 +247,7 @@ class TaskScheduler:
             self.valuation_lock.release()
 
     def _start_summary(self, scheduled_day=None, report_time=None):
-        """每天启动一次日报，前一天任务未结束时不重叠执行。"""
+        """交易日启动一次日报，前一天任务未结束时不重叠执行。"""
         if not self.summary_lock.acquire(blocking=False):
             return
         try:
@@ -257,7 +260,7 @@ class TaskScheduler:
                 return
             context = self._trading_day_context(day)
             if (self.stop_event.is_set() or self.now().date() != day
-                    or context is None):
+                    or context is None or not context['is_trading_day']):
                 return
             configs = {key: config for key, config in self.configs.items()
                        if report_time is None or config['schedule'].get('report_time', '15:10') == report_time}

@@ -74,7 +74,7 @@ class TaskSchedulerTests(unittest.TestCase):
         self.scheduler.prepare_calendar_context()
         self.calendar.assert_called_once()
 
-    def test_holiday_allows_scheduled_trade_with_prepared_calendar(self):
+    def test_holiday_skips_scheduled_trade_with_prepared_calendar(self):
         self.current = DUE.replace(day=23, hour=9)
         with self.assertLogs('market_trading_bot.TaskScheduler', level='INFO') as logs:
             self.scheduler.prepare_calendar_context()
@@ -82,9 +82,8 @@ class TaskSchedulerTests(unittest.TestCase):
         self.assertFalse(self.scheduler.calendar_context['is_trading_day'])
         with patch.object(self.scheduler, '_build_trade_task') as build:
             self.scheduler._start_trades('etf_rotation', self.current.date())
-            build.assert_called_once()
-            build.return_value.start.assert_called_once()
-        self.scheduler.tasks.clear()
+            build.assert_not_called()
+        self.assertFalse(self.scheduler.tasks)
 
     def test_calendar_failure_waits_five_seconds_then_registers_jobs(self):
         self.calendar.side_effect = [ValueError('网络失败'), [date(2026, 11, 19), date(2026, 11, 20), date(2026, 11, 24)]]
@@ -346,7 +345,7 @@ class TaskSchedulerTests(unittest.TestCase):
             task_class.return_value.start.assert_called_once()
             self.assertEqual(task_class.call_args.args[4]['previous_trading_day'], date(2026, 11, 19))
             self.calendar.assert_called_once()
-            self.current += timedelta(days=1)
+            self.current += timedelta(days=4)
             self.scheduler._start_summary()
             self.assertEqual(task_class.call_count, 2)
             self.assertEqual(self.scheduler.calendar_context['day'], self.current.date())
@@ -358,7 +357,7 @@ class TaskSchedulerTests(unittest.TestCase):
             self.scheduler._start_valuation()
             self.scheduler._start_summary()
         valuation.assert_called_once()
-        summary.assert_called_once()
+        summary.assert_not_called()
         self.assertEqual(self.scheduler.calendar_context['day'], self.current.date())
         self.calendar.assert_called_once()
 

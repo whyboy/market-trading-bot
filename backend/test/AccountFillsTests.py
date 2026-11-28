@@ -15,13 +15,16 @@ class AccountFillsTests(unittest.TestCase):
             service = AccountService(root, 'account')
             with sqlite3.connect(service.database) as connection:
                 for day, fills in [('2026-11-18', [{'fill_id': 'old'}]), ('2026-11-19', []),
-                                   ('2026-11-20', [{'fill_id': 'first'}, {'fill_id': 'last'}])]:
+                                   ('2026-11-20', [{'fill_id': 'first'}, {'fill_id': 'last',
+                                    'executed_at': '2026-11-20T14:35:12+08:00'}])]:
                     connection.execute('INSERT INTO daily_results(day, execution_payload) VALUES (?, ?)',
                                        (day, json.dumps({'date': day, 'fills': fills})))
             page = AccountService.get_recent_fills(root, 'account', 2)
             fills = page['items']
             self.assertEqual([fill['fill_id'] for fill in fills], ['last', 'first'])
             self.assertEqual(fills[0]['date'], '2026-11-20')
+            self.assertEqual(fills[0]['executed_at'], '2026-11-20T14:35:12+08:00')
+            self.assertNotIn('executed_at', fills[1])
             self.assertTrue(page['has_more'])
             next_page = AccountService.get_recent_fills(root, 'account', 2, 2)
             self.assertEqual([fill['fill_id'] for fill in next_page['items']], ['old'])
