@@ -68,7 +68,7 @@ class AfterHoursTradingTests(unittest.TestCase):
                     self.assertEqual(snapshot.quote_time.date(), expected)
                     self.assertLess(snapshot.history[-1].date, expected)
 
-    def test_configured_weekend_chain_uses_friday_close(self):
+    def test_configured_weekend_skips_trade_but_runs_reports(self):
         with patch('market_trading_bot.notification.PushClient.PushClient.send', return_value='receipt') as send:
             scheduler = TaskScheduler(self.root)
             scheduler.start()
@@ -83,11 +83,8 @@ class AfterHoursTradingTests(unittest.TestCase):
                 self.assertEqual(report.get_next_fire_time(None, self.current).time().isoformat(), '19:32:00')
                 self.current = self.current.replace(hour=19, minute=30)
                 scheduler._start_trades('etf_rotation')
-                task = scheduler.tasks[('etf_rotation', 'etf_rotation_pap')]
-                task.thread.join(timeout=5)
-                self.assertTrue(task.result['success'])
-                self.assertTrue(task.output['signal']['ranking'])
-                self.assertEqual(datetime.fromisoformat(task.output['signal']['ranking'][0]['quote_time']).date(), self.current.date() - timedelta(days=1))
+                self.assertFalse(scheduler.tasks)
+                send.assert_not_called()
                 self.current = self.current.replace(minute=31)
                 scheduler._start_valuation()
                 scheduler.valuation_task.thread.join(timeout=5)
@@ -96,7 +93,7 @@ class AfterHoursTradingTests(unittest.TestCase):
                 scheduler._start_summary(report_time='19:32')
                 scheduler.summary_task.thread.join(timeout=5)
                 self.assertTrue(scheduler.summary_task.completed)
-                self.assertEqual(send.call_count, 2)
+                self.assertEqual(send.call_count, 1)
                 self.assertIn('每日收益总结', send.call_args.args[0])
             finally:
                 scheduler.stop()

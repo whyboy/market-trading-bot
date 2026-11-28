@@ -141,7 +141,7 @@ class TaskScheduler:
                     return
                 self.calendar_context = context
                 if not context['is_trading_day']:
-                    logging.getLogger(__name__).info('%s 非交易日，使用最近交易日收盘价', today)
+                    logging.getLogger(__name__).info('%s 非交易日，跳过调仓', today)
                 return
         finally:
             self.calendar_lock.release()
@@ -167,7 +167,10 @@ class TaskScheduler:
     def _start_trades(self, strategy_id, day=None):
         """为启用账户启动独立交易任务，跳过仍在运行的账户。"""
         today = self.now().date()
-        if self.stop_event.is_set() or (day is not None and day != today) or self._trading_day_context(today) is None:
+        if self.stop_event.is_set() or (day is not None and day != today):
+            return
+        context = self._trading_day_context(today)
+        if context is None or not context['is_trading_day']:
             return
         with self.tasks_lock:
             if self.stop_event.is_set() or self.now().date() != today:
