@@ -84,15 +84,19 @@ class TaskScheduler:
             calendar_time = time.fromisoformat(schedule['calendar_time'])
             valuation_time = time.fromisoformat(schedule['valuation_time'])
             morning_time = time.fromisoformat(schedule.get('morning_notification_time', '08:00'))
+            # 确认当天是否开市，并记录上一交易日。
             self.timer.add_job(self.prepare_calendar_context, 'cron', hour=calendar_time.hour,
                                minute=calendar_time.minute, second=calendar_time.second, id='_calendar',
                                coalesce=True, max_instances=1, misfire_grace_time=300)
+            # 每天按配置发送早安通知。
             self.timer.add_job(self._send_morning_greeting, 'cron', hour=morning_time.hour,
                                minute=morning_time.minute, second=morning_time.second, id='_morning_greeting',
                                coalesce=True, max_instances=1, misfire_grace_time=300)
+            # 收盘后更新账户估值。
             self.timer.add_job(self._start_valuation, 'cron', hour=valuation_time.hour,
                                minute=valuation_time.minute, second=valuation_time.second, id='_daily_valuation',
                                coalesce=True, max_instances=1, misfire_grace_time=None)
+            # 按配置时间分组发送策略日报。
             report_times = {config['schedule'].get('report_time', '15:10') for config in self.configs.values()}
             for report_time in sorted(report_times):
                 due = time.fromisoformat(report_time)
@@ -101,13 +105,15 @@ class TaskScheduler:
                                    coalesce=True, max_instances=1, misfire_grace_time=None)
             # 每 5 秒更新服务心跳。
             self.timer.add_job(self._heartbeat, 'interval', seconds=5, id='_heartbeat')
-            # 启动时立即刷新日 K 线，此后每 5 分钟刷新，跳过重叠执行并合并错过的调度。
+            # 启动时刷新策略日 K 线，之后每 5 分钟刷新一次。
             self.candle_task = CandleRefreshTask(self.settings, self.configs)
             self.timer.add_job(self.candle_task.run, 'interval', minutes=5, next_run_time=self.now(),
                                id='_candles', coalesce=True, max_instances=1)
             self.etf_premium_task = ETFPremiumTask(directory.parent, self.settings['market'], self.now, self.stop_event)
+            # 启动时及之后每小时更新 ETF 收盘价并补齐已披露净值。
             self.timer.add_job(self.etf_premium_task.refresh_premiums, 'interval', hours=1,
                                next_run_time=self.now(), id='_etf_premiums', coalesce=True, max_instances=1)
+            # 交易日 14:30 采集盘口，14:31 后只补记漏采。
             self.timer.add_job(lambda: self.etf_premium_task.capture_orderbooks(self.calendar_context),
                                'cron', hour=14, minute='30-31',
                                second='0,20,40', next_run_time=self.now(), id='_etf_orderbooks',

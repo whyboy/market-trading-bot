@@ -32,6 +32,7 @@ class ETFPremiumService:
         return row
 
     def snapshot(self, today):
+        """汇总最新折溢价和盘口快照，以及近 90 天的价格与溢价趋势。"""
         start = (today - timedelta(days=ETFPremiumTask.window_days - 1)).isoformat()
         records = self.repository.premiums(start)
         dates = sorted({row['trade_date'] for row in records})
