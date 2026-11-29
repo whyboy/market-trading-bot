@@ -1,0 +1,230 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+
+type Stat = { symbol: string; status: string; premium: number | null; change: number | null }
+type Level = { price: string | null; quantity: number | null; amount: number | null }
+type Book = {
+  symbol: string; status: string; quoted_at: string | null
+  bid: Level[]; ask: Level[]; bid_total: number | null; ask_total: number | null
+}
+type Snapshot = {
+  symbols: Record<string, string>; trade_date: string | null; updated_at: string | null
+  stats: Stat[]; trend_dates: string[]; series: Record<string, (number | null)[]>
+  orderbook_date: string | null; orderbooks: Book[]
+}
+
+const data = ref<Snapshot | null>(null)
+const selected = ref<string[]>([])
+const error = ref('')
+const valid = computed(() => data.value?.stats.filter(row => row.premium !== null) ?? [])
+const symbols = computed(() => Object.keys(data.value?.symbols ?? {}))
+const sides = ['bid', 'ask'] as const
+const colors = ['#145dbf', '#9c2d34', '#00744e', '#764db6', '#a04900', '#007782',
+  '#c23f86', '#515f1d', '#655444', '#3959a1', '#975804', '#637285']
+const statuses: Record<string, string> = {
+  ready: '已采集', pending_nav: '净值待披露', suspended: '停牌',
+  failed: '采集失败', missed: '错过采集窗口', missing_data: '缺数据',
+}
+const number = new Intl.NumberFormat('zh-CN')
+const money = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 3 })
+const time = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+})
+const dateTime = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+})
+let timer: ReturnType<typeof setInterval> | undefined
+let request: AbortController | undefined
+
+async function refresh() {
+  if (request) return
+  const controller = new AbortController()
+  request = controller
+  try {
+    const response = await fetch('/api/market/nasdaq-etfs', { signal: controller.signal, cache: 'no-store' })
+    if (!response.ok) throw new Error(String(response.status))
+    const snapshot: Snapshot = await response.json()
+    if (!data.value) selected.value = Object.keys(snapshot.symbols)
+    data.value = snapshot
+    error.value = ''
+  } catch {
+    if (!controller.signal.aborted) error.value = '纳指 ETF 数据加载失败，稍后自动重试。'
+  } finally {
+    request = undefined
+  }
+}
+
+onMounted(() => {
+  void refresh()
+  timer = setInterval(refresh, 30_000)
+})
+onUnmounted(() => {
+  clearInterval(timer)
+  request?.abort()
+})
+
+function label(symbol: string) {
+  return `${symbol.split('.')[0]} ${data.value?.symbols[symbol] ?? ''}`
+}
+
+function signed(value: number) {
+  const magnitude = Math.abs(value).toFixed(2)
+  return `${magnitude === '0.00' ? '' : value > 0 ? '+' : '−'}${magnitude}`
+}
+
+const chart = computed(() => {
+  const dates = data.value?.trend_dates ?? []
+  const visible = symbols.value.filter(symbol => selected.value.includes(symbol))
+  const values = visible.flatMap(symbol => data.value?.series[symbol] ?? [])
+    .filter((value): value is number => value !== null)
+  if (!values.length) return null
+  const lower = Math.min(-1, Math.floor(Math.min(...values)))
+  const upper = Math.max(1, Math.ceil(Math.max(...values)))
+  const y = (value: number) => 20 + 220 * (upper - value) / (upper - lower)
+  const axis = [...new Set([upper, 0, lower, ...[1, 2, 3]
+    .map(index => Math.round(lower + index * (upper - lower) / 4))
+    .filter(value => Math.abs(y(value) - y(0)) >= 16)])].map(value => ({ value, y: y(value) }))
+  const lines = visible.map(symbol => {
+    const segments: string[][] = []
+    let segment: string[] | undefined
+    const points = (data.value?.series[symbol] ?? []).flatMap((value, index) => {
+      if (value === null) {
+        segment = undefined
+        return []
+      }
+      const x = dates.length === 1 ? 396 : 52 + 688 * index / (dates.length - 1)
+      const point = { x, y: y(value), value, date: dates[index] }
+      if (!segment) {
+        segment = []
+        segments.push(segment)
+      }
+      segment.push(`${x},${point.y}`)
+      return [point]
+    })
+    return { symbol, color: colors[symbols.value.indexOf(symbol)], points, segments }
+  })
+  return { axis, lines, first: dates[0], last: dates[dates.length - 1] }
+})
+</script>
+
+<template>
+  <section class="nasdaq-panel" aria-labelledby="nasdaq-title">
+    <h2 id="nasdaq-title">纳指场内溢价</h2>
+    <p v-if="error" class="error" role="status">{{ error }}</p>
+    <p v-if="!data && !error" class="muted">正在加载纳指 ETF 数据…</p>
+    <template v-if="data">
+      <p class="muted">
+        数据更新时间 {{ data.updated_at ? dateTime.format(new Date(data.updated_at)) : '—' }}
+        · 有效标的 {{ valid.length }}/{{ symbols.length }}
+      </p>
+
+      <h3>溢价统计 <small v-if="data.trade_date">{{ data.trade_date }}</small></h3>
+      <div class="table-scroll">
+        <table aria-label="纳指 ETF 最新一期折溢价">
+          <thead><tr><th scope="col">ETF</th><th scope="col">当日折溢价</th><th scope="col">较上一交易日变化</th></tr></thead>
+          <tbody>
+            <tr v-for="row in data.stats" :key="row.symbol">
+              <th scope="row">{{ label(row.symbol) }}</th>
+              <td :class="{ high: row.premium !== null && row.premium >= 8, discount: row.premium !== null && row.premium < 0 }"
+                  :aria-label="row.premium !== null && row.premium >= 8 ? `高溢价 ${signed(row.premium)}%` : undefined">
+                {{ row.premium === null ? statuses[row.status] : signed(row.premium) + '%' }}
+              </td>
+              <td>{{ row.change === null ? '—' : signed(row.change) + ' 个百分点' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>今日要点</h3>
+      <p v-if="valid.length && valid[0] && valid[valid.length - 1]">
+        最高 {{ label(valid[0].symbol) }} {{ signed(valid[0].premium!) }}%，
+        最低 {{ label(valid[valid.length - 1]!.symbol) }} {{ signed(valid[valid.length - 1]!.premium!) }}%，
+        相差 {{ (valid[0].premium! - valid[valid.length - 1]!.premium!).toFixed(2) }} 个百分点。
+      </p>
+      <p v-else class="muted">暂无可比较的折溢价数据。</p>
+
+      <h3>14:30 三档买卖盘 <small v-if="data.orderbook_date">{{ data.orderbook_date }}</small></h3>
+      <p v-if="!data.orderbook_date" class="muted">暂无盘口快照。</p>
+      <template v-else>
+        <p class="muted">北京时间 · 价格（元/份） · 挂量（份） · 挂单金额（元）</p>
+        <div class="table-scroll">
+          <table class="orderbook" aria-label="14:30 ETF 三档买卖盘">
+            <thead>
+              <tr><th scope="col" rowspan="2">ETF</th><th scope="col" rowspan="2">报价时间／状态</th>
+                <th scope="colgroup" colspan="4">买盘</th><th scope="colgroup" colspan="4">卖盘</th></tr>
+              <tr><th v-for="name in ['买一', '买二', '买三', '买盘合计', '卖一', '卖二', '卖三', '卖盘合计']" :key="name" scope="col">{{ name }}</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in data.orderbooks" :key="row.symbol">
+                <th scope="row">{{ label(row.symbol) }}</th>
+                <td>{{ row.status === 'ready' && row.quoted_at ? time.format(new Date(row.quoted_at)) : statuses[row.status] }}</td>
+                <template v-for="side in sides" :key="side">
+                  <td v-for="(level, index) in row[side]" :key="index">
+                    <template v-if="level.price !== null && level.quantity !== null && level.amount !== null">
+                      <div>{{ level.price }}</div><div>{{ number.format(level.quantity) }}</div>
+                      <strong>{{ money.format(level.amount) }}</strong>
+                    </template>
+                    <span v-else>{{ row.status === 'ready' ? '空档' : '—' }}</span>
+                  </td>
+                  <td><strong>{{ row[`${side}_total`] === null ? '—' : money.format(row[`${side}_total`]!) }}</strong></td>
+                </template>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
+
+      <h3>折溢价趋势 <small>最近 90 个自然日</small></h3>
+      <div class="legend" aria-label="选择趋势图标的">
+        <button type="button" @click="selected = [...symbols]">全选</button>
+        <button type="button" @click="selected = []">清空</button>
+        <label v-for="(symbol, index) in symbols" :key="symbol">
+          <input v-model="selected" type="checkbox" :value="symbol">
+          <i :style="{ backgroundColor: colors[index] }" aria-hidden="true"></i>{{ label(symbol) }}
+        </label>
+      </div>
+      <div v-if="chart" class="table-scroll">
+        <svg class="trend" viewBox="0 0 760 270" role="img" aria-label="ETF 每日折溢价率，0% 上方为溢价，下方为折价">
+          <g v-for="tick in chart.axis" :key="tick.value">
+            <line x1="52" x2="740" :y1="tick.y" :y2="tick.y" :class="{ zero: tick.value === 0 }" />
+            <text x="45" :y="tick.y + 4" text-anchor="end">{{ tick.value }}%</text>
+          </g>
+          <g v-for="line in chart.lines" :key="line.symbol">
+            <polyline v-for="(segment, index) in line.segments" :key="index"
+              :points="segment.join(' ')" :stroke="line.color" fill="none" stroke-width="1.6" />
+            <g v-for="point in line.points" :key="point.date">
+              <circle :cx="point.x" :cy="point.y" r="1.5" :fill="line.color" pointer-events="none" />
+              <circle :cx="point.x" :cy="point.y" r="5" fill="transparent">
+                <title>{{ point.date }} · {{ label(line.symbol) }} · {{ signed(point.value) }}%</title>
+              </circle>
+            </g>
+          </g>
+          <text x="52" y="260">{{ chart.first }}</text>
+          <text v-if="chart.first !== chart.last" x="740" y="260" text-anchor="end">{{ chart.last }}</text>
+        </svg>
+      </div>
+      <p v-else class="muted">{{ selected.length ? '所选 ETF 暂无趋势数据。' : '请选择要查看的 ETF。' }}</p>
+    </template>
+  </section>
+</template>
+
+<style scoped>
+.nasdaq-panel h3 { margin: 1.5rem 0 .55rem; }
+.nasdaq-panel small { font-weight: 400; color: #596579; margin-inline-start: .45rem; }
+.table-scroll { overflow-x: auto; }
+.nasdaq-panel table { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nasdaq-panel tbody th { font-weight: 500; }
+.nasdaq-panel td { text-align: right; }
+.nasdaq-panel .orderbook td { vertical-align: top; }
+.orderbook thead th[colspan] { text-align: center; }
+.high { color: #a41e29; font-weight: 700; }
+.discount { color: #08714d; }
+.legend { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem .7rem; margin-bottom: .6rem; }
+.legend label { display: inline-flex; align-items: center; gap: .3rem; font-size: .875rem; }
+.legend i { width: .6rem; height: .6rem; border-radius: 50%; }
+.trend { display: block; min-width: 520px; width: 100%; }
+.trend text { fill: #596579; font-size: 11px; }
+.trend line { stroke: #d8dee7; }
+.trend line.zero { stroke: #596579; stroke-dasharray: 4 3; }
+</style>
