@@ -40,6 +40,7 @@ class ETFPremiumTask:
         return values
 
     def refresh_premiums(self):
+        """更新近 90 天的收盘价，补齐已披露的同日净值。"""
         now = self.now()
         start = now.date() - timedelta(days=self.window_days - 1)
         market = MarketProvider(self.settings)
@@ -87,6 +88,7 @@ class ETFPremiumTask:
             self.repository.save_premiums(rows)
 
     def capture_orderbooks(self, calendar_context=None):
+        """在交易日 14:30 采集三档盘口，错过窗口则记录漏采。"""
         now = self.now()
         if self.stop_event.is_set() or now.time() < self.capture_start:
             return

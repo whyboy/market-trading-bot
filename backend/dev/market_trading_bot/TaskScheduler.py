@@ -108,7 +108,8 @@ class TaskScheduler:
             self.etf_premium_task = ETFPremiumTask(directory.parent, self.settings['market'], self.now, self.stop_event)
             self.timer.add_job(self.etf_premium_task.refresh_premiums, 'interval', hours=1,
                                next_run_time=self.now(), id='_etf_premiums', coalesce=True, max_instances=1)
-            self.timer.add_job(self._capture_etf_orderbooks, 'cron', hour=14, minute='30-31',
+            self.timer.add_job(lambda: self.etf_premium_task.capture_orderbooks(self.calendar_context),
+                               'cron', hour=14, minute='30-31',
                                second='0,20,40', next_run_time=self.now(), id='_etf_orderbooks',
                                coalesce=True, max_instances=1, misfire_grace_time=30)
             self.timer.start()
@@ -120,9 +121,6 @@ class TaskScheduler:
         except BaseException:
             self.stop()
             raise
-
-    def _capture_etf_orderbooks(self):
-        self.etf_premium_task.capture_orderbooks(self.calendar_context)
 
     def prepare_calendar_context(self):
         """获取当天交易日历并保存状态；收盘前每 5 秒重试，收盘后最多尝试 3 次。"""
