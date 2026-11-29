@@ -4,6 +4,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 type Stat = {
   symbol: string; status: string; premium: number | null; change: number | null
   close_price: string | null; previous_close_price: string | null
+  official_unit_nav: string | null; previous_official_unit_nav: string | null; previous_status: string | null
 }
 type Level = { price: string | null; quantity: number | null; amount: number | null }
 type Book = {
@@ -168,8 +169,10 @@ const trendPanels = computed(() => {
             <tr>
               <th scope="col">ETF</th>
               <th scope="col">当日收盘价</th>
+              <th scope="col">当日单位净值</th>
               <th scope="col">当日溢价</th>
-              <th scope="col">上一日收盘价</th>
+              <th scope="col">上一交易日收盘价</th>
+              <th scope="col">上一交易日单位净值</th>
               <th scope="col">溢价较上一交易日变化</th>
             </tr>
           </thead>
@@ -177,11 +180,13 @@ const trendPanels = computed(() => {
             <tr v-for="row in data.stats" :key="row.symbol">
               <th scope="row">{{ label(row.symbol) }}</th>
               <td>{{ row.close_price == null ? '—' : Number(row.close_price).toFixed(3) }}</td>
+              <td>{{ row.official_unit_nav ?? (row.status === 'pending_nav' ? '待披露' : '—') }}</td>
               <td :class="{ high: row.premium !== null && row.premium >= 8, discount: row.premium !== null && row.premium < 0 }"
                   :aria-label="row.premium !== null && row.premium >= 8 ? `高溢价 ${signed(row.premium)}%` : undefined">
                 {{ row.premium === null ? statuses[row.status] : signed(row.premium) + '%' }}
               </td>
               <td>{{ row.previous_close_price == null ? '—' : Number(row.previous_close_price).toFixed(3) }}</td>
+              <td>{{ row.previous_official_unit_nav ?? (row.previous_status === 'pending_nav' ? '待披露' : '—') }}</td>
               <td>{{ row.change === null ? '—' : signed(row.change) + ' 个百分点' }}</td>
             </tr>
           </tbody>

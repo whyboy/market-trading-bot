@@ -52,7 +52,10 @@ class ETFPremiumService:
             change = current - previous if current is not None and previous is not None else None
             stats.append({'symbol': symbol, 'premium': current, 'change': change,
                           'close_price': row['close_price'] if row else None,
+                          'official_unit_nav': row['official_unit_nav'] if row else None,
                           'previous_close_price': previous_row['close_price'] if previous_row else None,
+                          'previous_official_unit_nav': previous_row['official_unit_nav'] if previous_row else None,
+                          'previous_status': previous_row['status'] if previous_row else None,
                           'status': row['status'] if row else 'missing_data'})
             history = [saved.get((day, symbol)) for day in trend_dates]
             series[symbol] = [self._premium(item) for item in history]
