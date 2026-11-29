@@ -144,7 +144,7 @@ const chart = computed(() => {
       </p>
       <p v-else class="muted">暂无可比较的折溢价数据。</p>
 
-      <h3>14:30 三档买卖盘 <small v-if="data.orderbook_date">{{ data.orderbook_date }}</small></h3>
+      <h3>买卖盘统计（14：30） <small v-if="data.orderbook_date">{{ data.orderbook_date }}</small></h3>
       <p v-if="!data.orderbook_date" class="muted">暂无盘口快照。</p>
       <template v-else>
         <p class="muted">北京时间 · 价格（元/份） · 挂量（份） · 挂单金额（元）</p>
@@ -175,7 +175,7 @@ const chart = computed(() => {
         </div>
       </template>
 
-      <h3>折溢价趋势 <small>最近 90 个自然日</small></h3>
+      <h3>溢价趋势 <small>最近 90 个自然日</small></h3>
       <div class="legend" aria-label="选择趋势图标的">
         <button type="button" @click="selected = [...symbols]">全选</button>
         <button type="button" @click="selected = []">清空</button>
