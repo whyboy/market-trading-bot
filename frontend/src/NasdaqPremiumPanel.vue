@@ -121,7 +121,7 @@ const chart = computed(() => {
 
       <h3>溢价统计 <small v-if="data.trade_date">{{ data.trade_date }}</small></h3>
       <div class="table-scroll">
-        <table aria-label="纳指 ETF 最新一期折溢价">
+        <table class="premium-stats" aria-label="纳指 ETF 最新一期折溢价">
           <thead><tr><th scope="col">ETF</th><th scope="col">当日折溢价</th><th scope="col">较上一交易日变化</th></tr></thead>
           <tbody>
             <tr v-for="row in data.stats" :key="row.symbol">
@@ -216,6 +216,7 @@ const chart = computed(() => {
 .nasdaq-panel table { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .nasdaq-panel tbody th { font-weight: 500; }
 .nasdaq-panel td { text-align: right; }
+.premium-stats thead th:not(:first-child) { text-align: right; }
 .nasdaq-panel .orderbook td { vertical-align: top; }
 .orderbook thead th[colspan] { text-align: center; }
 .high { color: #a41e29; font-weight: 700; }
