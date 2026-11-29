@@ -144,7 +144,8 @@ const chart = computed(() => {
       </p>
       <p v-else class="muted">暂无可比较的折溢价数据。</p>
 
-      <h3>买卖盘统计（14：30） <small v-if="data.orderbook_date">{{ data.orderbook_date }}</small></h3>
+      <h3>买卖盘统计</h3>
+      <p class="muted"><small>交易日北京时间 14:30 采集 · 最新统计日期 {{ data.orderbook_date ?? '—' }}</small></p>
       <p v-if="!data.orderbook_date" class="muted">暂无盘口快照。</p>
       <template v-else>
         <p class="muted">北京时间 · 价格（元/份） · 挂量（份） · 挂单金额（元）</p>
@@ -211,7 +212,7 @@ const chart = computed(() => {
 
 <style scoped>
 .nasdaq-panel h3 { margin: 1.5rem 0 .55rem; }
-.nasdaq-panel small { font-weight: 400; color: #596579; margin-inline-start: .45rem; }
+.nasdaq-panel h3 small { font-weight: 400; color: #596579; margin-inline-start: .45rem; }
 .table-scroll { overflow-x: auto; }
 .nasdaq-panel table { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .nasdaq-panel tbody th { font-weight: 500; }
