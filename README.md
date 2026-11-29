@@ -94,7 +94,7 @@ backend/.venv/bin/python backend/main.py
 | 配置 | 用途 |
 |---|---|
 | `market` | 行情源、请求超时与间隔、报价最大延迟、历史回溯天数 |
-| `storage.data_dir` | SQLite 账本与 CSV 目录 |
+| `storage.data_dir` | SQLite 账本、共享行情库与 CSV 的根目录 |
 | `logging` | 日志目录、级别、保留日期数和统一输出格式 |
 | `schedule.calendar_time` / `schedule.morning_notification_time` / `schedule.valuation_time` | 必填；每日准备交易日历、发送早安通知和估值的北京时间，配置示例为 `07:50` / `08:00` / `15:05` |
 | `runtime.trade_timeout_seconds` | 交易执行超时阈值，默认 300 秒，仅标记异常 |
@@ -154,6 +154,83 @@ backend/.venv/bin/python backend/main.py
 | `net_value` | 总资产除以开户资金 |
 
 多笔成交或持仓使用分号按顺序对齐。CSV 的资产值采用调仓时估值，且不记录无成交日期，因此不是每日净值曲线。完整明细以 SQLite 为准。
+
+## 数据库
+
+项目使用 SQLite。以下路径相对于 `backend/dev/`，其中 `data/` 可通过 `storage.data_dir` 配置。
+
+### 账户账本 `data/<instance_id>/ledger.sqlite3`
+
+每个账户实例有一个独立账本，包含以下两张表。
+
+#### `account`
+
+保存该账户实例的开户信息和所属策略。
+
+| 字段 | 类型 | 含义 |
+|---|---|---|
+| `id` | INTEGER | 主键，固定为 `1`，每个账本只有一条账户记录 |
+| `initial_cash` | TEXT | 实际开户资金，单位为元，以十进制字符串保存 |
+| `instance_id` | TEXT | 账户实例标识 |
+| `strategy_id` | TEXT | 所属策略标识 |
+| `created_at` | TEXT | 开户时间 |
+
+#### `daily_results`
+
+按北京时间日期保存账户的策略执行结果和收盘估值。
+
+| 字段 | 类型 | 含义 |
+|---|---|---|
+| `day` | TEXT | 主键，格式为 `YYYY-MM-DD` |
+| `execution_payload` | TEXT | 策略执行结果的 JSON 文本，包括信号、订单、成交和账户状态，可空 |
+| `valuation_payload` | TEXT | 收盘估值的 JSON 文本，包括持仓、资产和收益，可空 |
+| `valuation_status` | TEXT | 估值状态，`pending` 待估值、`running` 估值中、`success` 成功、`failed` 失败 |
+| `valuation_error` | TEXT | 估值错误信息，无错误时为空字符串 |
+| `updated_at` | TEXT | 估值结果或状态最近更新时间，采用 UTC；尚未更新时为空字符串 |
+
+### 共享行情库 `data/market.sqlite3`
+
+所有账户共用一个行情库，其中两张表都以 `(trade_date, symbol)` 为主键。
+
+#### `etf_daily_premiums`
+
+按交易日和 ETF 保存用于计算日终折溢价的收盘价与官方单位净值。
+
+| 字段 | 类型 | 含义 |
+|---|---|---|
+| `trade_date` | TEXT | 沪深交易日，格式为 `YYYY-MM-DD` |
+| `symbol` | TEXT | ETF 代码，如 `513100.XSHG` |
+| `close_price` | TEXT | 当日场内不复权收盘价，单位为元/份，以十进制字符串保存，可空 |
+| `official_unit_nav` | TEXT | 同日官方人民币单位净值，单位为元/份，以十进制字符串保存，可空 |
+| `status` | TEXT | 数据状态，`ready` 可计算、`pending_nav` 净值待披露、`missing_data` 数据缺失 |
+| `updated_at` | TEXT | 记录最近更新时间，带时区 |
+
+#### `etf_daily_orderbook_snapshots`
+
+按交易日和 ETF 保存北京时间 14:30 采集的买卖各三档盘口。
+
+| 字段 | 类型 | 含义 |
+|---|---|---|
+| `trade_date` | TEXT | 沪深交易日，格式为 `YYYY-MM-DD` |
+| `symbol` | TEXT | ETF 代码，如 `513100.XSHG` |
+| `quoted_at` | TEXT | 行情源返回的报价时间，带时区，可空 |
+| `captured_at` | TEXT | 系统采集盘口的时间，带时区，可空 |
+| `status` | TEXT | 采集状态，`ready` 已采集、`suspended` 停牌、`failed` 采集失败、`missed` 错过采集窗口 |
+| `updated_at` | TEXT | 记录最近更新时间，带时区 |
+| `bid_1_price` | TEXT | 买一价，单位为元/份，可空 |
+| `bid_1_quantity` | INTEGER | 买一挂量，单位为份，可空 |
+| `bid_2_price` | TEXT | 买二价，单位为元/份，可空 |
+| `bid_2_quantity` | INTEGER | 买二挂量，单位为份，可空 |
+| `bid_3_price` | TEXT | 买三价，单位为元/份，可空 |
+| `bid_3_quantity` | INTEGER | 买三挂量，单位为份，可空 |
+| `ask_1_price` | TEXT | 卖一价，单位为元/份，可空 |
+| `ask_1_quantity` | INTEGER | 卖一挂量，单位为份，可空 |
+| `ask_2_price` | TEXT | 卖二价，单位为元/份，可空 |
+| `ask_2_quantity` | INTEGER | 卖二挂量，单位为份，可空 |
+| `ask_3_price` | TEXT | 卖三价，单位为元/份，可空 |
+| `ask_3_quantity` | INTEGER | 卖三挂量，单位为份，可空 |
+
+盘口价格以十进制字符串保存。接口根据价格和挂量计算每档挂单金额及买卖两侧的三档合计。
 
 ## 日志
 
@@ -251,8 +328,6 @@ Azure 网络安全组放行 TCP `8080` 后，访问 `http://<服务器公网IP>:
 累计收益以账本实际开户资金为基准，包含交易费用。当日收益比较上一交易日收盘资产；首次开户以开户资金为基准。
 收盘快照缺失时按对应日期的历史持仓重建，不将跨日收益当作当日收益。估值使用不复权收盘价和现有模拟账本，不新增分红或份额调整处理。
 
-每个账户使用独立的 `data/<instance_id>/ledger.sqlite3`，仅含两张表：
-`account` 保存账户、策略、开户资金和创建时间；`daily_results` 每天一行，分别保存交易结果、收盘估值、收益和估值状态。
 估值只更新收盘字段，不覆盖交易结果。
 行情未更新或交易任务仍在执行时，估值间隔 30 秒最多尝试 3 次；日报按保存的状态标注未执行、执行中或失败。非交易时段估值使用最近已完成交易日的收盘价，并在报告中显示行情时间。
 未开户发送“暂无收益数据”；当天策略未完成记账时，按现有持仓估值并注明。

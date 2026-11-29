@@ -3,12 +3,14 @@ import json
 import re
 from asyncio import to_thread
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import date, datetime
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from market_trading_bot.market.MarketProvider import SHANGHAI
 from market_trading_bot.service.AccountService import AccountService
 from market_trading_bot.service.DailyResultsService import DailyResultsService
+from market_trading_bot.service.ETFPremiumService import ETFPremiumService
 from market_trading_bot.TaskScheduler import TaskScheduler
 from pathlib import Path
 
@@ -103,6 +105,13 @@ def strategy_candles(strategy_id: str):
     task = getattr(scheduler, 'candle_task', None)
     data = task.snapshot(symbols) if task else {symbol: {'candles': [], 'updated_at': None, 'error': None} for symbol in symbols}
     return {'symbols': symbols, 'adjustment': 'qfq', 'series': data}
+
+
+@app.get('/api/market/nasdaq-etfs')
+def nasdaq_etfs():
+    """返回已保存的纳指 ETF 折溢价与盘口快照。"""
+    directory = ROOT / load_settings()['storage']['data_dir']
+    return ETFPremiumService(directory).snapshot(datetime.now(SHANGHAI).date())
 
 
 @app.get('/api/strategies/{strategy_id}/logs')

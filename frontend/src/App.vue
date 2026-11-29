@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import NasdaqPremiumPanel from './NasdaqPremiumPanel.vue'
 type AccountConfig = { id: string; mode: string; enabled: boolean }
 type Strategy = { id: string; enable: boolean; instances: AccountConfig[] }
 type ScheduledTask = { instance_id: string; next_execution_at?: string; last_execution?: { state: string; error?: string; scheduled_at: string } }
@@ -198,6 +199,7 @@ async function fetchJson<T>(path: string): Promise<T> {
       <p v-else class="muted">{{ candleData ? (visibleCandles.length ? 'K线数据准备中或暂无数据。' : '请选择要显示的标的。') : '正在加载K线数据…' }}</p>
       <p class="muted">各标的以窗口内首个有效收盘价为基准；点击名称切换显示，鼠标悬停曲线查看实际收盘价。</p>
     </section>
+    <NasdaqPremiumPanel />
     <section><div class="section-title"><h2>策略日志</h2><button :disabled="!strategyId" @click="refreshDates">刷新日期</button></div><p class="muted">按日期倒序排列，点击加载。日志按策略归档，可能包含多个账户。</p><div class="logs"><div class="date-navigation" v-if="logDates.length"><button aria-label="向左翻看日期" @click="scrollDates(-1)">‹</button><nav ref="dateList" aria-label="日志日期"><button v-for="day in logDates" :key="day" :class="{ active: day === selectedDay }" :aria-pressed="day === selectedDay" @click="loadLog(day)">{{ day }}</button></nav><button aria-label="向右翻看日期" @click="scrollDates(1)">›</button></div><p v-else class="muted">暂无日志</p><div class="log-body"><div v-if="selectedDay" class="section-title"><button class="refresh-log" :disabled="loadingLog" @click="loadLog(selectedDay)">刷新日志</button></div><pre>{{ logText || (loadingLog ? '加载中…' : selectedDay ? '当天日志为空' : '暂无日志可查看') }}</pre><button v-if="hasMore" :disabled="loadingLog" @click="loadLog(selectedDay, true)">{{ loadingLog ? '加载中…' : '加载更多' }}</button></div></div></section>
     <p v-if="error" class="error" role="alert">{{ error }}</p><footer>只读监控 · 不提供交易操作</footer>
   </main>
