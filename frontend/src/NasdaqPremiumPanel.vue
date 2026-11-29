@@ -22,6 +22,23 @@ const allSelected = computed(() => symbols.value.length > 0 && selected.value.le
 const sides = ['bid', 'ask'] as const
 const colors = ['#145dbf', '#9c2d34', '#00744e', '#764db6', '#a04900', '#007782',
   '#c23f86', '#515f1d', '#655444', '#3959a1', '#975804', '#637285']
+const trendLegend = computed(() => {
+  const snapshot = data.value
+  const entries = symbols.value.map((symbol, index) => ({ symbol, color: colors[index] }))
+  if (snapshot) {
+    for (let index = snapshot.trend_dates.length - 1; index >= 0; index--) {
+      const ranked = entries.map(entry => ({
+        ...entry, premium: snapshot.series[entry.symbol]?.[index] ?? null,
+      }))
+      if (!ranked.some(entry => entry.premium !== null)) continue
+      ranked.sort((left, right) => left.premium === right.premium
+        ? left.symbol.localeCompare(right.symbol)
+        : (right.premium ?? -Infinity) - (left.premium ?? -Infinity))
+      return { date: snapshot.trend_dates[index], entries: ranked }
+    }
+  }
+  return { date: null, entries }
+})
 const statuses: Record<string, string> = {
   ready: '已采集', pending_nav: '净值待披露', suspended: '停牌',
   failed: '采集失败', missed: '错过采集窗口', missing_data: '缺数据',
@@ -180,13 +197,16 @@ const chart = computed(() => {
       <h3>溢价趋势 <small>最近 90 个自然日</small></h3>
       <div class="trend-layout">
         <div class="trend-filters" role="group" aria-label="选择趋势图标的">
-          <button type="button" class="legend-toggle" @click="selected = allSelected ? [] : [...symbols]">
-            {{ allSelected ? '清空' : '全选' }}
-          </button>
+          <div class="legend-heading">
+            <small v-if="trendLegend.date" class="muted">排序日期 {{ trendLegend.date }}</small>
+            <button type="button" class="legend-toggle" @click="selected = allSelected ? [] : [...symbols]">
+              {{ allSelected ? '清空' : '全选' }}
+            </button>
+          </div>
           <div class="legend">
-            <label v-for="(symbol, index) in symbols" :key="symbol">
-              <input v-model="selected" type="checkbox" :value="symbol">
-              <i :style="{ backgroundColor: colors[index] }" aria-hidden="true"></i>{{ label(symbol) }}
+            <label v-for="entry in trendLegend.entries" :key="entry.symbol">
+              <input v-model="selected" type="checkbox" :value="entry.symbol">
+              <i :style="{ backgroundColor: entry.color }" aria-hidden="true"></i>{{ label(entry.symbol) }}
             </label>
           </div>
         </div>
@@ -241,7 +261,9 @@ const chart = computed(() => {
   border: 1px solid #edf2ef;
   border-radius: 8px;
 }
-.legend-toggle { display: block; margin: 0 0 .45rem auto; padding: 4px 9px; }
+.legend-heading { display: flex; align-items: center; gap: .5rem; margin-bottom: .45rem; }
+.legend-heading small { font-size: 11px; }
+.legend-toggle { margin-left: auto; padding: 4px 9px; }
 .legend {
   display: grid;
   grid-template-columns: repeat(2, max-content);
