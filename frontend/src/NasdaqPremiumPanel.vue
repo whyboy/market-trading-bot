@@ -188,13 +188,13 @@ const trendPanels = computed(() => {
         </table>
       </div>
 
-      <h3>买卖盘统计</h3>
+      <h3>盘口统计</h3>
       <p class="muted"><small>交易日北京时间 14:30 采集 · 最新统计日期 {{ data.orderbook_date ?? '—' }}</small></p>
       <p v-if="!data.orderbook_date" class="muted">暂无盘口快照。</p>
       <template v-else>
         <p class="muted">北京时间 · 价格（元/份） · 挂量（份） · 挂单金额（元）</p>
         <div class="table-scroll">
-          <table class="orderbook" aria-label="14:30 ETF 三档买卖盘">
+          <table class="orderbook" aria-label="14:30 ETF 三档盘口">
             <thead>
               <tr><th scope="col" rowspan="2">ETF</th><th scope="col" rowspan="2">报价时间／状态</th>
                 <th scope="colgroup" colspan="4">买盘</th><th scope="colgroup" colspan="4">卖盘</th></tr>
@@ -224,10 +224,10 @@ const trendPanels = computed(() => {
       <div class="trend-layout">
         <div class="trend-filters" role="group" aria-label="选择趋势图标的">
           <div class="legend-heading">
-            <small v-if="trendLegend.date" class="muted">排序日期 {{ trendLegend.date }}</small>
             <button type="button" class="legend-toggle" @click="selected = allSelected ? [] : [...symbols]">
               {{ allSelected ? '清空' : '全选' }}
             </button>
+            <small v-if="trendLegend.date" class="muted">排序日期 {{ trendLegend.date }}</small>
           </div>
           <div class="legend">
             <label v-for="entry in trendLegend.entries" :key="entry.symbol">
@@ -295,16 +295,10 @@ const trendPanels = computed(() => {
   border: 1px solid #edf2ef;
   border-radius: 8px;
 }
-.legend-heading { display: flex; align-items: center; gap: .5rem; margin-bottom: .45rem; }
+.legend-heading { display: grid; justify-items: end; gap: .25rem; margin-bottom: .45rem; }
 .legend-heading small { font-size: 11px; }
-.legend-toggle { margin-left: auto; padding: 4px 9px; }
-.legend {
-  display: grid;
-  grid-template-columns: repeat(2, max-content);
-  grid-template-rows: repeat(6, auto);
-  grid-auto-flow: column;
-  gap: .35rem .75rem;
-}
+.legend-toggle { padding: 4px 9px; }
+.legend { display: grid; gap: .35rem; }
 .legend label { flex-direction: row; align-items: center; gap: .35rem; white-space: nowrap; cursor: pointer; }
 .legend input { margin: 0; accent-color: #176c4c; }
 .legend i { width: .55rem; height: .55rem; border-radius: 50%; }
