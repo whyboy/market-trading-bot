@@ -44,10 +44,13 @@ class ETFPremiumService:
         series = {}
         for symbol in ETFPremiumTask.symbols:
             row = saved.get((as_of, symbol))
+            previous_row = saved.get((previous_day, symbol))
             current = self._premium(row)
-            previous = self._premium(saved.get((previous_day, symbol)))
+            previous = self._premium(previous_row)
             change = current - previous if current is not None and previous is not None else None
             stats.append({'symbol': symbol, 'premium': current, 'change': change,
+                          'close_price': row['close_price'] if row else None,
+                          'previous_close_price': previous_row['close_price'] if previous_row else None,
                           'status': row['status'] if row else 'missing_data'})
             series[symbol] = [self._premium(saved.get((day, symbol))) for day in trend_dates]
         stats.sort(key=lambda row: (row['premium'] is None, -(row['premium'] or Decimal(0))))

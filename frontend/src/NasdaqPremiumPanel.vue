@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 
-type Stat = { symbol: string; status: string; premium: number | null; change: number | null }
+type Stat = {
+  symbol: string; status: string; premium: number | null; change: number | null
+  close_price: string | null; previous_close_price: string | null
+}
 type Level = { price: string | null; quantity: number | null; amount: number | null }
 type Book = {
   symbol: string; status: string; quoted_at: string | null
@@ -140,14 +143,24 @@ const chart = computed(() => {
       <h3>溢价统计 <small v-if="data.trade_date">{{ data.trade_date }}</small></h3>
       <div class="table-scroll">
         <table class="premium-stats" aria-label="纳指 ETF 最新一期折溢价">
-          <thead><tr><th scope="col">ETF</th><th scope="col">当日折溢价</th><th scope="col">较上一交易日变化</th></tr></thead>
+          <thead>
+            <tr>
+              <th scope="col">ETF</th>
+              <th scope="col">当日收盘价</th>
+              <th scope="col">当日溢价</th>
+              <th scope="col">上一日收盘价</th>
+              <th scope="col">溢价较上一交易日变化</th>
+            </tr>
+          </thead>
           <tbody>
             <tr v-for="row in data.stats" :key="row.symbol">
               <th scope="row">{{ label(row.symbol) }}</th>
+              <td>{{ row.close_price == null ? '—' : Number(row.close_price).toFixed(3) }}</td>
               <td :class="{ high: row.premium !== null && row.premium >= 8, discount: row.premium !== null && row.premium < 0 }"
                   :aria-label="row.premium !== null && row.premium >= 8 ? `高溢价 ${signed(row.premium)}%` : undefined">
                 {{ row.premium === null ? statuses[row.status] : signed(row.premium) + '%' }}
               </td>
+              <td>{{ row.previous_close_price == null ? '—' : Number(row.previous_close_price).toFixed(3) }}</td>
               <td>{{ row.change === null ? '—' : signed(row.change) + ' 个百分点' }}</td>
             </tr>
           </tbody>
