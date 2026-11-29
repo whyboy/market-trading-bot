@@ -84,19 +84,20 @@ class TaskScheduler:
             calendar_time = time.fromisoformat(schedule['calendar_time'])
             valuation_time = time.fromisoformat(schedule['valuation_time'])
             morning_time = time.fromisoformat(schedule.get('morning_notification_time', '08:00'))
-            # 确认当天是否开市，并记录上一交易日。
+            # 以下定时任务使用北京时间。
+            # 每天 07:50（可配置）确认当天是否开市，并记录上一交易日。
             self.timer.add_job(self.prepare_calendar_context, 'cron', hour=calendar_time.hour,
                                minute=calendar_time.minute, second=calendar_time.second, id='_calendar',
                                coalesce=True, max_instances=1, misfire_grace_time=300)
-            # 每天按配置发送早安通知。
+            # 每天 08:00（可配置）发送早安通知。
             self.timer.add_job(self._send_morning_greeting, 'cron', hour=morning_time.hour,
                                minute=morning_time.minute, second=morning_time.second, id='_morning_greeting',
                                coalesce=True, max_instances=1, misfire_grace_time=300)
-            # 收盘后更新账户估值。
+            # 每天 15:05（可配置）更新账户收盘估值。
             self.timer.add_job(self._start_valuation, 'cron', hour=valuation_time.hour,
                                minute=valuation_time.minute, second=valuation_time.second, id='_daily_valuation',
                                coalesce=True, max_instances=1, misfire_grace_time=None)
-            # 按配置时间分组发送策略日报。
+            # 每个交易日按各策略配置的时间发送日报，默认 15:10。
             report_times = {config['schedule'].get('report_time', '15:10') for config in self.configs.values()}
             for report_time in sorted(report_times):
                 due = time.fromisoformat(report_time)
@@ -113,7 +114,7 @@ class TaskScheduler:
             # 启动时及之后每小时更新 ETF 收盘价并补齐已披露净值。
             self.timer.add_job(self.etf_premium_task.refresh_premiums, 'interval', hours=1,
                                next_run_time=self.now(), id='_etf_premiums', coalesce=True, max_instances=1)
-            # 交易日 14:30 采集盘口，14:31 后只补记漏采。
+            # 每个交易日 14:30 采集盘口，每 20 秒重试失败标的，14:31 起只补记漏采。
             self.timer.add_job(lambda: self.etf_premium_task.capture_orderbooks(self.calendar_context),
                                'cron', hour=14, minute='30-31',
                                second='0,20,40', next_run_time=self.now(), id='_etf_orderbooks',
