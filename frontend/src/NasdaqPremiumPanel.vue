@@ -18,6 +18,7 @@ const selected = ref<string[]>([])
 const error = ref('')
 const valid = computed(() => data.value?.stats.filter(row => row.premium !== null) ?? [])
 const symbols = computed(() => Object.keys(data.value?.symbols ?? {}))
+const allSelected = computed(() => symbols.value.length > 0 && selected.value.length === symbols.value.length)
 const sides = ['bid', 'ask'] as const
 const colors = ['#145dbf', '#9c2d34', '#00744e', '#764db6', '#a04900', '#007782',
   '#c23f86', '#515f1d', '#655444', '#3959a1', '#975804', '#637285']
@@ -177,35 +178,40 @@ const chart = computed(() => {
       </template>
 
       <h3>溢价趋势 <small>最近 90 个自然日</small></h3>
-      <div class="legend" aria-label="选择趋势图标的">
-        <button type="button" @click="selected = [...symbols]">全选</button>
-        <button type="button" @click="selected = []">清空</button>
-        <label v-for="(symbol, index) in symbols" :key="symbol">
-          <input v-model="selected" type="checkbox" :value="symbol">
-          <i :style="{ backgroundColor: colors[index] }" aria-hidden="true"></i>{{ label(symbol) }}
-        </label>
-      </div>
-      <div v-if="chart" class="table-scroll">
-        <svg class="trend" viewBox="0 0 760 270" role="img" aria-label="ETF 每日折溢价率，0% 上方为溢价，下方为折价">
-          <g v-for="tick in chart.axis" :key="tick.value">
-            <line x1="52" x2="740" :y1="tick.y" :y2="tick.y" :class="{ zero: tick.value === 0 }" />
-            <text x="45" :y="tick.y + 4" text-anchor="end">{{ tick.value }}%</text>
-          </g>
-          <g v-for="line in chart.lines" :key="line.symbol">
-            <polyline v-for="(segment, index) in line.segments" :key="index"
-              :points="segment.join(' ')" :stroke="line.color" fill="none" stroke-width="1.6" />
-            <g v-for="point in line.points" :key="point.date">
-              <circle :cx="point.x" :cy="point.y" r="1.5" :fill="line.color" pointer-events="none" />
-              <circle :cx="point.x" :cy="point.y" r="5" fill="transparent">
-                <title>{{ point.date }} · {{ label(line.symbol) }} · {{ signed(point.value) }}%</title>
-              </circle>
+      <div class="trend-layout">
+        <div class="trend-filters" role="group" aria-label="选择趋势图标的">
+          <button type="button" class="legend-toggle" @click="selected = allSelected ? [] : [...symbols]">
+            {{ allSelected ? '清空' : '全选' }}
+          </button>
+          <div class="legend">
+            <label v-for="(symbol, index) in symbols" :key="symbol">
+              <input v-model="selected" type="checkbox" :value="symbol">
+              <i :style="{ backgroundColor: colors[index] }" aria-hidden="true"></i>{{ label(symbol) }}
+            </label>
+          </div>
+        </div>
+        <div v-if="chart" class="trend-plot table-scroll">
+          <svg class="trend" viewBox="0 0 760 270" role="img" aria-label="ETF 每日折溢价率，0% 上方为溢价，下方为折价">
+            <g v-for="tick in chart.axis" :key="tick.value">
+              <line x1="52" x2="740" :y1="tick.y" :y2="tick.y" :class="{ zero: tick.value === 0 }" />
+              <text x="45" :y="tick.y + 4" text-anchor="end">{{ tick.value }}%</text>
             </g>
-          </g>
-          <text x="52" y="260">{{ chart.first }}</text>
-          <text v-if="chart.first !== chart.last" x="740" y="260" text-anchor="end">{{ chart.last }}</text>
-        </svg>
+            <g v-for="line in chart.lines" :key="line.symbol">
+              <polyline v-for="(segment, index) in line.segments" :key="index"
+                :points="segment.join(' ')" :stroke="line.color" fill="none" stroke-width="1.6" />
+              <g v-for="point in line.points" :key="point.date">
+                <circle :cx="point.x" :cy="point.y" r="1.5" :fill="line.color" pointer-events="none" />
+                <circle :cx="point.x" :cy="point.y" r="5" fill="transparent">
+                  <title>{{ point.date }} · {{ label(line.symbol) }} · {{ signed(point.value) }}%</title>
+                </circle>
+              </g>
+            </g>
+            <text x="52" y="260">{{ chart.first }}</text>
+            <text v-if="chart.first !== chart.last" x="740" y="260" text-anchor="end">{{ chart.last }}</text>
+          </svg>
+        </div>
+        <p v-else class="trend-plot muted">{{ selected.length ? '所选 ETF 暂无趋势数据。' : '请选择要查看的 ETF。' }}</p>
       </div>
-      <p v-else class="muted">{{ selected.length ? '所选 ETF 暂无趋势数据。' : '请选择要查看的 ETF。' }}</p>
     </template>
   </section>
 </template>
@@ -222,9 +228,34 @@ const chart = computed(() => {
 .orderbook thead th[colspan] { text-align: center; }
 .high { color: #a41e29; font-weight: 700; }
 .discount { color: #08714d; }
-.legend { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem .7rem; margin-bottom: .6rem; }
-.legend label { display: inline-flex; align-items: center; gap: .3rem; font-size: .875rem; }
-.legend i { width: .6rem; height: .6rem; border-radius: 50%; }
+.trend-layout {
+  display: grid;
+  grid-template: "plot filters" auto / minmax(0, 1fr) max-content;
+  align-items: start;
+  gap: 1rem;
+}
+.trend-plot { grid-area: plot; }
+.trend-filters {
+  grid-area: filters;
+  padding: .65rem .75rem;
+  border: 1px solid #edf2ef;
+  border-radius: 8px;
+}
+.legend-toggle { display: block; margin: 0 0 .45rem auto; padding: 4px 9px; }
+.legend {
+  display: grid;
+  grid-template-columns: repeat(2, max-content);
+  grid-template-rows: repeat(6, auto);
+  grid-auto-flow: column;
+  gap: .35rem .75rem;
+}
+.legend label { flex-direction: row; align-items: center; gap: .35rem; white-space: nowrap; cursor: pointer; }
+.legend input { margin: 0; accent-color: #176c4c; }
+.legend i { width: .55rem; height: .55rem; border-radius: 50%; }
+@media (max-width: 900px) {
+  .trend-layout { grid-template: "filters" auto "plot" auto / minmax(0, 1fr); }
+  .trend-filters { justify-self: end; }
+}
 .trend { display: block; min-width: 520px; width: 100%; }
 .trend text { fill: #596579; font-size: 11px; }
 .trend line { stroke: #d8dee7; }
