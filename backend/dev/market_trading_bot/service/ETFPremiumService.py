@@ -42,6 +42,7 @@ class ETFPremiumService:
         stats = []
         trend_dates = [day for day in dates if day >= start]
         series = {}
+        price_series = {}
         for symbol in ETFPremiumTask.symbols:
             row = saved.get((as_of, symbol))
             previous_row = saved.get((previous_day, symbol))
@@ -52,12 +53,17 @@ class ETFPremiumService:
                           'close_price': row['close_price'] if row else None,
                           'previous_close_price': previous_row['close_price'] if previous_row else None,
                           'status': row['status'] if row else 'missing_data'})
-            series[symbol] = [self._premium(saved.get((day, symbol))) for day in trend_dates]
+            history = [saved.get((day, symbol)) for day in trend_dates]
+            series[symbol] = [self._premium(item) for item in history]
+            price_series[symbol] = [
+                Decimal(item['close_price']) if item and item['close_price'] is not None else None
+                for item in history
+            ]
         stats.sort(key=lambda row: (row['premium'] is None, -(row['premium'] or Decimal(0))))
         return {
             'symbols': ETFPremiumTask.symbols, 'trade_date': as_of,
             'updated_at': max((row['updated_at'] for row in records if row['trade_date'] == as_of), default=None),
-            'stats': stats, 'trend_dates': trend_dates, 'series': series,
+            'stats': stats, 'trend_dates': trend_dates, 'series': series, 'price_series': price_series,
             'orderbook_date': next((row['trade_date'] for row in orderbooks.values()), None),
             'orderbooks': [self._book(symbol, orderbooks.get(symbol)) for symbol in ETFPremiumTask.symbols],
         }

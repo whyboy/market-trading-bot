@@ -10,9 +10,10 @@ type Book = {
   symbol: string; status: string; quoted_at: string | null
   bid: Level[]; ask: Level[]; bid_total: number | null; ask_total: number | null
 }
+type TrendSeries = Record<string, (number | null)[]>
 type Snapshot = {
   symbols: Record<string, string>; trade_date: string | null; updated_at: string | null
-  stats: Stat[]; trend_dates: string[]; series: Record<string, (number | null)[]>
+  stats: Stat[]; trend_dates: string[]; series: TrendSeries; price_series: TrendSeries
   orderbook_date: string | null; orderbooks: Book[]
 }
 
@@ -94,22 +95,28 @@ function signed(value: number) {
   return `${magnitude === '0.00' ? '' : value > 0 ? '+' : '−'}${magnitude}`
 }
 
-const chart = computed(() => {
-  const dates = data.value?.trend_dates ?? []
-  const visible = symbols.value.filter(symbol => selected.value.includes(symbol))
-  const values = visible.flatMap(symbol => data.value?.series[symbol] ?? [])
+const visibleSymbols = computed(() => symbols.value.filter(symbol => selected.value.includes(symbol)))
+
+function buildTrendChart(series: TrendSeries, dates: string[], showZero: boolean) {
+  const values = visibleSymbols.value.flatMap(symbol => series[symbol] ?? [])
     .filter((value): value is number => value !== null)
   if (!values.length) return null
-  const lower = Math.min(-1, Math.floor(Math.min(...values)))
-  const upper = Math.max(1, Math.ceil(Math.max(...values)))
+  const min = Math.min(...values)
+  const max = Math.max(...values)
+  const padding = Math.max(0.003, (max - min) * 0.05)
+  const lower = showZero ? Math.min(-1, Math.floor(min)) : Math.max(0, min - padding)
+  const upper = showZero ? Math.max(1, Math.ceil(max)) : max + padding
   const y = (value: number) => 20 + 220 * (upper - value) / (upper - lower)
-  const axis = [...new Set([upper, 0, lower, ...[1, 2, 3]
-    .map(index => Math.round(lower + index * (upper - lower) / 4))
-    .filter(value => Math.abs(y(value) - y(0)) >= 16)])].map(value => ({ value, y: y(value) }))
-  const lines = visible.map(symbol => {
+  const ticks = [0, 1, 2, 3, 4].map(index => lower + index * (upper - lower) / 4)
+  const axisValues = showZero
+    ? [...new Set([lower, 0, upper, ...ticks.slice(1, -1).map(Math.round)
+      .filter(value => Math.abs(y(value) - y(0)) >= 16)])]
+    : ticks
+  const axis = axisValues.map(value => ({ value, y: y(value) }))
+  const lines = visibleSymbols.value.map(symbol => {
     const segments: string[][] = []
     let segment: string[] | undefined
-    const points = (data.value?.series[symbol] ?? []).flatMap((value, index) => {
+    const points = (series[symbol] ?? []).flatMap((value, index) => {
       if (value === null) {
         segment = undefined
         return []
@@ -126,6 +133,20 @@ const chart = computed(() => {
     return { symbol, color: colors[symbols.value.indexOf(symbol)], points, segments }
   })
   return { axis, lines, first: dates[0], last: dates[dates.length - 1] }
+}
+
+const trendPanels = computed(() => {
+  const dates = data.value?.trend_dates ?? []
+  return [
+    { title: '价格趋势', description: 'ETF 不复权收盘价（元/份）', showZero: false,
+      formatTick: (value: number) => value.toFixed(3),
+      formatPoint: (value: number) => `${value.toFixed(3)} 元/份`,
+      chart: buildTrendChart(data.value?.price_series ?? {}, dates, false) },
+    { title: '溢价趋势', description: 'ETF 每日折溢价率，0% 上方为溢价，下方为折价', showZero: true,
+      formatTick: (value: number) => `${value}%`,
+      formatPoint: (value: number) => `${signed(value)}%`,
+      chart: buildTrendChart(data.value?.series ?? {}, dates, true) },
+  ]
 })
 </script>
 
@@ -199,7 +220,7 @@ const chart = computed(() => {
         </div>
       </template>
 
-      <h3>溢价趋势 <small>最近 90 个自然日</small></h3>
+      <h3>价格/溢价趋势 <small>最近 90 个自然日</small></h3>
       <div class="trend-layout">
         <div class="trend-filters" role="group" aria-label="选择趋势图标的">
           <div class="legend-heading">
@@ -215,27 +236,32 @@ const chart = computed(() => {
             </label>
           </div>
         </div>
-        <div v-if="chart" class="trend-plot table-scroll">
-          <svg class="trend" viewBox="0 0 760 270" role="img" aria-label="ETF 每日折溢价率，0% 上方为溢价，下方为折价">
-            <g v-for="tick in chart.axis" :key="tick.value">
-              <line x1="52" x2="740" :y1="tick.y" :y2="tick.y" :class="{ zero: tick.value === 0 }" />
-              <text x="45" :y="tick.y + 4" text-anchor="end">{{ tick.value }}%</text>
-            </g>
-            <g v-for="line in chart.lines" :key="line.symbol">
-              <polyline v-for="(segment, index) in line.segments" :key="index"
-                :points="segment.join(' ')" :stroke="line.color" fill="none" stroke-width="1.6" />
-              <g v-for="point in line.points" :key="point.date">
-                <circle :cx="point.x" :cy="point.y" r="1.5" :fill="line.color" pointer-events="none" />
-                <circle :cx="point.x" :cy="point.y" r="5" fill="transparent">
-                  <title>{{ point.date }} · {{ label(line.symbol) }} · {{ signed(point.value) }}%</title>
-                </circle>
-              </g>
-            </g>
-            <text x="52" y="260">{{ chart.first }}</text>
-            <text v-if="chart.first !== chart.last" x="740" y="260" text-anchor="end">{{ chart.last }}</text>
-          </svg>
+        <div class="trend-plots">
+          <div v-for="panel in trendPanels" :key="panel.title" class="trend-panel">
+            <h4>{{ panel.title }} <small v-if="!panel.showZero">不复权收盘价 · 元/份</small></h4>
+            <div v-if="panel.chart" class="table-scroll">
+              <svg class="trend" viewBox="0 0 760 270" role="img" :aria-label="panel.description">
+                <g v-for="tick in panel.chart.axis" :key="tick.value">
+                  <line x1="52" x2="740" :y1="tick.y" :y2="tick.y" :class="{ zero: panel.showZero && tick.value === 0 }" />
+                  <text x="45" :y="tick.y + 4" text-anchor="end">{{ panel.formatTick(tick.value) }}</text>
+                </g>
+                <g v-for="line in panel.chart.lines" :key="line.symbol">
+                  <polyline v-for="(segment, index) in line.segments" :key="index"
+                    :points="segment.join(' ')" :stroke="line.color" fill="none" stroke-width="1.6" />
+                  <g v-for="point in line.points" :key="point.date">
+                    <circle :cx="point.x" :cy="point.y" r="1.5" :fill="line.color" pointer-events="none" />
+                    <circle :cx="point.x" :cy="point.y" r="5" fill="transparent">
+                      <title>{{ point.date }} · {{ label(line.symbol) }} · {{ panel.formatPoint(point.value) }}</title>
+                    </circle>
+                  </g>
+                </g>
+                <text x="52" y="260">{{ panel.chart.first }}</text>
+                <text v-if="panel.chart.first !== panel.chart.last" x="740" y="260" text-anchor="end">{{ panel.chart.last }}</text>
+              </svg>
+            </div>
+            <p v-else class="muted">{{ selected.length ? '所选 ETF 暂无趋势数据。' : '请选择要查看的 ETF。' }}</p>
+          </div>
         </div>
-        <p v-else class="trend-plot muted">{{ selected.length ? '所选 ETF 暂无趋势数据。' : '请选择要查看的 ETF。' }}</p>
       </div>
     </template>
   </section>
@@ -259,7 +285,10 @@ const chart = computed(() => {
   align-items: start;
   gap: 1rem;
 }
-.trend-plot { grid-area: plot; }
+.trend-plots { grid-area: plot; display: grid; gap: .75rem; min-width: 0; }
+.trend-panel { border: 1px solid #edf2ef; border-radius: 8px; padding: .65rem .75rem; min-width: 0; }
+.trend-panel h4 { margin: 0; font-size: .875rem; }
+.trend-panel h4 small { margin-inline-start: .35rem; color: #596579; font-weight: 400; }
 .trend-filters {
   grid-area: filters;
   padding: .65rem .75rem;
