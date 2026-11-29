@@ -19,7 +19,7 @@ type Snapshot = {
 const data = ref<Snapshot | null>(null)
 const selected = ref<string[]>([])
 const error = ref('')
-const valid = computed(() => data.value?.stats.filter(row => row.premium !== null) ?? [])
+const validCount = computed(() => data.value?.stats.filter(row => row.premium !== null).length ?? 0)
 const symbols = computed(() => Object.keys(data.value?.symbols ?? {}))
 const allSelected = computed(() => symbols.value.length > 0 && selected.value.length === symbols.value.length)
 const sides = ['bid', 'ask'] as const
@@ -137,7 +137,7 @@ const chart = computed(() => {
     <template v-if="data">
       <p class="muted">
         数据更新时间 {{ data.updated_at ? dateTime.format(new Date(data.updated_at)) : '—' }}
-        · 有效标的 {{ valid.length }}/{{ symbols.length }}
+        · 有效标的 {{ validCount }}/{{ symbols.length }}
       </p>
 
       <h3>溢价统计 <small v-if="data.trade_date">{{ data.trade_date }}</small></h3>
@@ -166,14 +166,6 @@ const chart = computed(() => {
           </tbody>
         </table>
       </div>
-
-      <h3>今日要点</h3>
-      <p v-if="valid.length && valid[0] && valid[valid.length - 1]">
-        最高 {{ label(valid[0].symbol) }} {{ signed(valid[0].premium!) }}%，
-        最低 {{ label(valid[valid.length - 1]!.symbol) }} {{ signed(valid[valid.length - 1]!.premium!) }}%，
-        相差 {{ (valid[0].premium! - valid[valid.length - 1]!.premium!).toFixed(2) }} 个百分点。
-      </p>
-      <p v-else class="muted">暂无可比较的折溢价数据。</p>
 
       <h3>买卖盘统计</h3>
       <p class="muted"><small>交易日北京时间 14:30 采集 · 最新统计日期 {{ data.orderbook_date ?? '—' }}</small></p>
