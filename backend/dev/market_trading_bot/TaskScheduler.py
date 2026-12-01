@@ -112,9 +112,8 @@ class TaskScheduler:
             self.timer.add_job(self.candle_task.run, 'interval', minutes=5, next_run_time=self.now(),
                                id='_candles', coalesce=True, max_instances=1)
             benchmark = BenchmarkService(self.root / self.settings['storage']['data_dir'], self.settings)
-            instance_ids = [instance['id'] for config in self.configs.values() for instance in config.get('instances', [])]
             self.timer.add_job(benchmark.refresh, 'interval', minutes=5, next_run_time=self.now(),
-                               args=[instance_ids], id='_benchmark', coalesce=True, max_instances=1)
+                               id='_benchmark', coalesce=True, max_instances=1)
             self.etf_premium_task = ETFPremiumTask(directory.parent, self.settings['market'], self.now, self.stop_event)
             # 启动时及之后每小时更新 ETF 收盘价并补齐已披露净值。
             self.timer.add_job(self.etf_premium_task.refresh_premiums, 'interval', hours=1,
