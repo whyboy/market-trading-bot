@@ -70,6 +70,11 @@ footer { margin: 28px 0 0; text-align: center; }
 .chart-heading span, .chart-dates, .chart-summary span { color: #829088; font-size: 12px; }
 .chart-summary { display: flex; align-items: baseline; gap: 10px; margin: 20px 0 4px; }
 .chart-summary strong { font-size: 21px; color: #277755; }
+.return-chart-plot { display: flex; align-items: stretch; }
+.return-chart-axis { position: relative; flex: 0 0 76px; height: 160px; color: #829088; font-size: 11px; text-align: right; padding-right: 8px; }
+.return-chart-axis span { position: absolute; right: 8px; transform: translateY(-50%); white-space: nowrap; }
+.return-chart-plot svg { flex: 1; min-width: 0; }
+.return-chart .chart-dates { margin-left: 76px; }
 .return-chart svg { display: block; width: 100%; height: 160px; overflow: visible; }
 .return-chart svg line { stroke: #e6eee9; stroke-width: .3; vector-effect: non-scaling-stroke; }
 .return-chart svg polyline { fill: none; stroke: #31946a; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
