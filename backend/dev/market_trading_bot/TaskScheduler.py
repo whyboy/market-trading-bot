@@ -10,6 +10,7 @@ from market_trading_bot.log.StrategyLogger import strategy_logging
 from market_trading_bot.market.MarketProvider import MarketProvider, SHANGHAI
 from market_trading_bot.notification.PushNotifier import PushNotifier
 from market_trading_bot.service.AccountService import AccountService
+from market_trading_bot.service.BenchmarkService import BenchmarkService
 from market_trading_bot.strategy.ETFRotationStrategyImpl import ETFRotationStrategyImpl
 from market_trading_bot.task.CandleRefreshTask import CandleRefreshTask
 from market_trading_bot.task.DailyAccountSettlementTask import DailyAccountSettlementTask
@@ -110,6 +111,9 @@ class TaskScheduler:
             self.candle_task = CandleRefreshTask(self.settings, self.configs)
             self.timer.add_job(self.candle_task.run, 'interval', minutes=5, next_run_time=self.now(),
                                id='_candles', coalesce=True, max_instances=1)
+            benchmark = BenchmarkService(self.root / self.settings['storage']['data_dir'], self.settings)
+            self.timer.add_job(benchmark.refresh, 'interval', minutes=5, next_run_time=self.now(),
+                               id='_benchmark', coalesce=True, max_instances=1)
             self.etf_premium_task = ETFPremiumTask(directory.parent, self.settings['market'], self.now, self.stop_event)
             # 启动时及之后每小时更新 ETF 收盘价并补齐已披露净值。
             self.timer.add_job(self.etf_premium_task.refresh_premiums, 'interval', hours=1,

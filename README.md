@@ -138,6 +138,45 @@ backend/.venv/bin/python backend/main.py
 
 请备份整个实例目录，不要通过修改 CSV 调整账户。更换 ETF 池前必须先处理已有持仓，否则缺少持仓行情时运行会停止。
 
+### SQLite 表和字段
+
+每个实例的 `data/<instance_id>/ledger.sqlite3` 包含以下两张表。
+
+`account`：账户基本信息，固定只有一条记录。
+
+| 字段 | 类型与约束 | 含义 |
+|---|---|---|
+| `id` | INTEGER，主键，固定为 1 | 账户记录标识 |
+| `initial_cash` | TEXT，非空 | 开户资金 |
+| `instance_id` | TEXT，非空，默认为空字符串 | 实例标识 |
+| `strategy_id` | TEXT，非空，默认为空字符串 | 策略标识 |
+| `created_at` | TEXT，非空，默认为空字符串 | 创建时间 |
+
+`daily_results`：每个日期一行，交易结果和收盘估值以 JSON 文本保存。
+
+| 字段 | 类型与约束 | 含义 |
+|---|---|---|
+| `day` | TEXT，主键 | 日期 |
+| `execution_payload` | TEXT，可为空 | 当日交易结果 |
+| `valuation_payload` | TEXT，可为空 | 收盘估值及账户收益 |
+| `valuation_status` | TEXT，非空，默认为 `pending` | 估值状态 |
+| `valuation_error` | TEXT，非空，默认为空字符串 | 估值错误信息 |
+| `updated_at` | TEXT，非空，默认为空字符串 | 估值状态更新时间 |
+
+数据目录下共享的 `benchmark.sqlite3` 包含 `closes` 表，缓存基准行情：
+
+| 字段 | 类型与约束 | 含义 |
+|---|---|---|
+| `symbol` | TEXT，非空，联合主键 | 标的代码 |
+| `day` | TEXT，非空，联合主键 | 行情日期 |
+| `price` | TEXT，非空 | 不复权收盘价 |
+
+`calendar_days` 表记录基准日期范围内的交易日历：`day`（TEXT，主键）为日期，`is_trading`（INTEGER，非空）为是否交易日（1 或 0）。
+
+`baselines` 表记录基准日期：`execution_day`（TEXT，主键）为固定起始日期，`trading_day`（TEXT，非空）为该日期及之后的首个交易日。旧版按账户记录的行保留但不再使用。
+
+基准累计收益率和每日收益率在查询时根据缓存的收盘价计算，不单独保存在表中。
+
 ### CSV 字段
 
 | 字段 | 含义 |
@@ -325,6 +364,8 @@ Azure 网络安全组放行 TCP `8080` 后，访问 `http://<服务器公网IP>:
 `TradingTask` 执行交易，`DailyAccountSettlementTask` 按配置时间更新估值，`DailySummaryTask` 按策略配置时间只读汇总并发送。
 调度器统一获取并缓存当天日历，将是否交易日、上一交易日传给日报任务；任务不重复获取日历。
 报告为纯文本，由 `notification/report/` 中的 `TradeExecutionReport`、`DailyAccountReport` 生成。
+累计收益曲线同时显示沪深300ETF（510300.XSHG）基准：以 2026-11-21 及之后首个交易日的 ETF 不复权收盘价为所有账户的共同起点，不包含分红；账户可能在不同时点开户或在盘中成交，比较时应注意起点不同。基准日线缓存于数据目录的 `benchmark.sqlite3`，启动后及运行期间自动回补；行情缺失时曲线断开并重试，不影响账户估值和交易。
+
 累计收益以账本实际开户资金为基准，包含交易费用。当日收益比较上一交易日收盘资产；首次开户以开户资金为基准。
 收盘快照缺失时按对应日期的历史持仓重建，不将跨日收益当作当日收益。估值使用不复权收盘价和现有模拟账本，不新增分红或份额调整处理。
 

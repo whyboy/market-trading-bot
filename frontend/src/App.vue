@@ -7,6 +7,7 @@ type ScheduledTask = { instance_id: string; next_execution_at?: string; last_exe
 type Runtime = { online: boolean; state: string; health?: string; heartbeat_scope?: string; is_trading_day?: boolean | null; scheduler_enabled?: boolean; scheduler_error?: string; scheduled_tasks?: ScheduledTask[]; started_at?: string; heartbeat_at?: string; uptime_seconds?: number; last_execution?: { success: boolean; error?: string; finished_at: string } }
 type Account = { initialized: boolean; as_of?: string; date?: string; cash?: string; equity?: string; initial_cash?: string; positions?: Record<string, { quantity: number }> }
 type Valuation = { date: string; as_of?: string; cash: string; equity: string; positions: Record<string, { quantity: number }>; comparison_date?: string; daily_pnl?: string; daily_return_pct?: string; cumulative_return_pct: string }
+type Comparison = { symbol: string; start_date: string | null; points: { date: string; account_return_pct: string; benchmark_return_pct: string | null; benchmark_daily_return_pct: string | null; comparison_date: string; benchmark_market_closed?: boolean | null }[] }
 type DailyResult = { day: string; execution_payload: string | null; valuation_payload: string | null; valuation_status: string; valuation_error: string; updated_at: string }
 type Fill = { fill_id: string; date: string; executed_at?: string; symbol: string; side: 'buy' | 'sell'; quantity: number; price: string; amount: string; commission: string }
 type Candle = { date: string; open: number; high: number; low: number; close: number }
@@ -14,7 +15,7 @@ type CandleResponse = { symbols: string[]; series: Record<string, { candles: Can
 const runtime = ref<Runtime | null>(null), runtimeError = ref(''), error = ref('')
 const strategies = ref<Strategy[]>([]), strategyId = ref(''), accountId = ref('')
 const account = ref<Account | null>(null), logDates = ref<string[]>([]), selectedDay = ref('')
-const valuations = ref<Valuation[]>([])
+const valuations = ref<Valuation[]>([]), comparison = ref<Comparison | null>(null)
 const dailyDialog = ref<HTMLDialogElement | null>(null), dailyResults = ref<DailyResult[]>([])
 const dailyLoading = ref(false), dailyError = ref(''), dailyAccount = ref('')
 let dailyRequestId = 0
@@ -38,13 +39,63 @@ const today = ref(beijingDate.format())
 const latestValuation = computed(() => valuations.value[valuations.value.length - 1])
 const overview = computed(() => latestValuation.value ?? account.value)
 const todayValuation = computed(() => valuations.value.find(item => item.date === today.value && item.daily_pnl != null))
+const todayBenchmark = computed(() => comparison.value?.points.find(point => point.date === todayValuation.value?.date && point.comparison_date === todayValuation.value?.comparison_date)?.benchmark_daily_return_pct ?? null)
 const chartValues = computed(() => valuations.value.filter(item => item.cumulative_return_pct != null && Number.isFinite(Number(item.cumulative_return_pct))))
-const chartPoints = computed(() => {
-  const values = chartValues.value.map(item => Number(item.cumulative_return_pct))
-  if (!values.length) return ''
-  const min = Math.min(...values), max = Math.max(...values), range = max - min || 1
-  return values.map((value, index) => `${values.length === 1 ? 50 : 4 + index * 92 / (values.length - 1)},${max === min ? 50 : 90 - (value - min) * 80 / range}`).join(' ')
+const returnChart = computed(() => {
+  const points = comparison.value?.points ?? chartValues.value.map(item => ({ date: item.date, account_return_pct: item.cumulative_return_pct, benchmark_return_pct: null }))
+  if (!points.length) return null
+  const values = points.flatMap(item => [item.account_return_pct, item.benchmark_return_pct].filter((value): value is string => value != null && Number.isFinite(Number(value))).map(Number))
+  if (!values.length) return null
+  const min = Math.min(...values), max = Math.max(...values)
+  const bottom = max === min ? min - .5 : min, top = max === min ? max + .5 : max
+  const range = top - bottom
+  const precision = Math.min(8, Math.max(2, Math.ceil(-Math.log10(range / 2)) + 1))
+  const ticks = [top, (top + bottom) / 2, bottom].map(value => `${value.toFixed(precision)}%`)
+  const first = Date.parse(points[0]!.date), last = Date.parse(points[points.length - 1]!.date)
+  const x = (day: string) => first === last ? 50 : 4 + (Date.parse(day) - first) * 92 / (last - first)
+  const y = (value: string) => 90 - (Number(value) - bottom) * 80 / range
+  const segments = (key: 'account_return_pct' | 'benchmark_return_pct') => {
+    const result: string[][] = []; let current: string[] = []
+    for (const point of points) {
+      const value = point[key]
+      if (value == null || !Number.isFinite(Number(value))) {
+        if (key === 'benchmark_return_pct' && 'benchmark_market_closed' in point && point.benchmark_market_closed) continue
+        if (current.length) result.push(current); current = []; continue
+      }
+      current.push(`${x(point.date)},${y(value)}`)
+    }
+    if (current.length) result.push(current)
+    return result.map(segment => segment.join(' '))
+  }
+  const count = Math.min(points.length, 4)
+  const dateTicks = Array.from({ length: count }, (_, i) => {
+    const index = count === 1 ? 0 : Math.round(i * (points.length - 1) / (count - 1))
+    const point = points[index]!
+    return { date: point.date, x: x(point.date) }
+  })
+  return { points, ticks, dateTicks, x, account: segments('account_return_pct'), benchmark: segments('benchmark_return_pct') }
 })
+const hoveredReturnIndex = ref<number | null>(null)
+const hoveredReturn = computed(() => hoveredReturnIndex.value == null ? null : returnChart.value?.points[hoveredReturnIndex.value] ?? null)
+const hoveredValuation = computed(() => valuations.value.find(item => item.date === hoveredReturn.value?.date))
+function hoverReturn(event: PointerEvent) {
+  const chart = returnChart.value
+  if (!chart) return
+  const bounds = (event.currentTarget as SVGElement).getBoundingClientRect()
+  if (!bounds.width) return
+  const position = (event.clientX - bounds.left) * 100 / bounds.width
+  let closest = 0
+  chart.points.forEach((point, index) => {
+    if (Math.abs(chart.x(point.date) - position) < Math.abs(chart.x(chart.points[closest]!.date) - position)) closest = index
+  })
+  hoveredReturnIndex.value = closest
+}
+function returnChartKey(event: KeyboardEvent) {
+  if (!returnChart.value || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return
+  event.preventDefault()
+  const delta = event.key === 'ArrowRight' ? 1 : -1
+  hoveredReturnIndex.value = Math.max(0, Math.min(returnChart.value.points.length - 1, (hoveredReturnIndex.value ?? (delta > 0 ? -1 : returnChart.value.points.length)) + delta))
+}
 const logText = ref(''), offset = ref(0), hasMore = ref(false), loadingLog = ref(false)
 const dateList = ref<HTMLElement | null>(null)
 const candleData = ref<CandleResponse | null>(null), hiddenSymbols = ref<string[]>([]), candleError = ref('')
@@ -127,6 +178,9 @@ async function refreshValuations(reportError = false) {
   const requestId = accountRequestId
   if (!id || pendingValuationRequest === requestId) return
   pendingValuationRequest = requestId
+  void fetchJson<Comparison>(`/api/accounts/${encodeURIComponent(id)}/return-comparison`)
+    .then(result => { if (requestId === accountRequestId) comparison.value = result })
+    .catch(() => { if (requestId === accountRequestId) comparison.value = null })
   try {
     const result = await fetchJson<Valuation[]>(`/api/accounts/${encodeURIComponent(id)}/valuations`)
     if (requestId === accountRequestId) valuations.value = result
@@ -139,7 +193,7 @@ async function refreshValuations(reportError = false) {
 
 async function refreshAccount() {
   const requestId = ++accountRequestId
-  account.value = null; valuations.value = []; fills.value = []; fillsError.value = ''; loadingFills.value = false; hasMoreFills.value = false
+  account.value = null; valuations.value = []; comparison.value = null; fills.value = []; fillsError.value = ''; loadingFills.value = false; hasMoreFills.value = false
   if (!accountId.value) return
   void loadFills(requestId)
   void refreshValuations(true)
@@ -223,11 +277,12 @@ async function fetchJson<T>(path: string): Promise<T> {
             <span v-if="Number(todayValuation.daily_pnl) !== 0" class="pnl-arrow" aria-hidden="true">{{ Number(todayValuation.daily_pnl) > 0 ? '▲' : '▼' }}</span>¥ {{ formatMoney(todayValuation.daily_pnl) }}
             <small v-if="todayValuation.daily_return_pct != null">({{ formatDailyReturn(todayValuation.daily_return_pct) }})</small>
           </strong>
+          <p class="daily-benchmark">基准今日收益 <span :class="{ gain: todayBenchmark != null && Number(todayBenchmark) > 0, loss: todayBenchmark != null && Number(todayBenchmark) < 0 }">{{ todayBenchmark == null ? '—' : formatDailyReturn(todayBenchmark) }}</span></p>
           <p class="daily-pnl-dates">估值日 {{ todayValuation.date }}<br>比较基准 {{ todayValuation.comparison_date || '—' }}</p>
         </template>
         <strong v-else>—</strong>
       </div>
-    </div><p class="muted">今日收益基于当日收盘估值，估值完成后显示。</p><div class="return-chart"><div class="chart-heading"><h3>累计收益曲线</h3><span>基于每日收盘估值</span></div><template v-if="chartValues.length"><div class="chart-summary"><strong>{{ formatMoney(chartValues[chartValues.length - 1]?.cumulative_return_pct) }}%</strong><span>最新累计收益</span></div><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="累计收益率曲线"><line x1="4" y1="90" x2="96" y2="90" /><line x1="4" y1="50" x2="96" y2="50" /><line x1="4" y1="10" x2="96" y2="10" /><polyline v-if="chartValues.length > 1" :points="chartPoints" /><circle v-else cx="50" cy="50" r="1.2" /></svg><div class="chart-dates"><span>{{ chartValues[0]?.date }}</span><span>{{ chartValues[chartValues.length - 1]?.date }}</span></div></template><p v-else class="muted">暂无收盘估值数据</p></div><p class="muted">{{ latestValuation ? '最近收盘估值' : '最近调仓估值' }}：{{ overview?.as_of ? formatTime(overview.as_of) : overview?.date }}。资产并非实时行情估值。</p><table><thead><tr><th>持仓标的</th><th>数量</th></tr></thead><tbody><tr v-for="(position, symbol) in overview?.positions" :key="symbol"><td>{{ symbol }}</td><td>{{ position.quantity }}</td></tr></tbody></table><p v-if="!Object.keys(overview?.positions ?? {}).length" class="muted">当前空仓</p><div class="trade-history"><div class="trade-heading"><h3>操作记录</h3><span>模拟成交 · 按日期倒序</span></div><p v-if="fillsError" class="error">{{ fillsError }}</p><p v-if="loadingFills && !fills.length" class="muted">正在加载操作记录…</p><p v-else-if="!fills.length && !fillsError" class="muted">暂无成交记录</p><div v-if="fills.length" class="trade-table"><table><thead><tr><th>日期</th><th>时间</th><th>方向</th><th>标的</th><th>数量</th><th>成交价</th><th>成交金额</th><th>佣金</th></tr></thead><tbody><tr v-for="fill in fills" :key="fill.date + fill.fill_id"><td>{{ fill.date }}</td><td>{{ formatFillTime(fill.executed_at) }}</td><td><span class="trade-side" :class="fill.side">{{ fill.side === 'buy' ? '买入' : '卖出' }}</span></td><td>{{ fill.symbol }}</td><td>{{ fill.quantity.toLocaleString() }}</td><td>¥ {{ fill.price }}</td><td>¥ {{ formatMoney(fill.amount) }}</td><td>¥ {{ formatMoney(fill.commission) }}</td></tr></tbody></table></div><button v-if="hasMoreFills || (fillsError && !fills.length)" class="load-fills" :disabled="loadingFills" @click="loadFills()">{{ loadingFills ? '加载中…' : fillsError ? '重试' : '加载更多' }}</button><div class="daily-results-action"><button @click="openDailyResults">查看每日交易结果表</button></div></div></template></section>
+    </div><p class="muted">今日收益基于当日收盘估值，估值完成后显示。</p><div class="return-chart"><div class="chart-heading"><h3>累计收益曲线</h3><span>基于每日收盘估值</span></div><template v-if="returnChart"><div class="chart-summary"><strong>{{ formatMoney(chartValues[chartValues.length - 1]?.cumulative_return_pct) }}%</strong><span>账户累计收益</span><span class="benchmark-label">沪深300ETF（510300）：{{ returnChart.points[returnChart.points.length - 1]?.benchmark_return_pct != null ? `${formatMoney(returnChart.points[returnChart.points.length - 1]?.benchmark_return_pct)}%` : '—' }}</span></div><div class="return-chart-plot"><div class="return-chart-axis" aria-label="收益率刻度"><span v-for="(tick, index) in returnChart.ticks" :key="index" :style="{ top: `${10 + index * 40}%` }">{{ tick }}</span></div><div class="return-chart-interaction"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" tabindex="0" aria-label="账户与沪深300ETF累计收益率曲线，使用方向键查看各日期" @pointermove="hoverReturn" @pointerleave="hoveredReturnIndex = null" @keydown="returnChartKey" @blur="hoveredReturnIndex = null"><line x1="4" y1="90" x2="96" y2="90" /><line x1="4" y1="50" x2="96" y2="50" /><line x1="4" y1="10" x2="96" y2="10" /><template v-for="(segment, index) in returnChart.account" :key="`a${index}`"><polyline v-if="segment.includes(' ')" :points="segment" /><circle v-else :cx="segment.split(',')[0]" :cy="segment.split(',')[1]" r="1.2" /></template><template v-for="(segment, index) in returnChart.benchmark" :key="`b${index}`"><polyline v-if="segment.includes(' ')" class="benchmark-line" :points="segment" /><circle v-else class="benchmark-point" :cx="segment.split(',')[0]" :cy="segment.split(',')[1]" r="1.2" /></template><line v-if="hoveredReturn" class="hover-line" :x1="returnChart.x(hoveredReturn.date)" :x2="returnChart.x(hoveredReturn.date)" y1="10" y2="90" /></svg><div v-if="hoveredReturn" class="return-tooltip" :class="{ left: returnChart.x(hoveredReturn.date) > 60 }" :style="{ left: `${returnChart.x(hoveredReturn.date)}%` }" role="status"><strong>{{ hoveredReturn.date }}</strong><span>账户累计收益 {{ formatDailyReturn(hoveredReturn.account_return_pct) }}</span><span>账户当日收益 {{ hoveredValuation?.daily_return_pct == null ? '—' : formatDailyReturn(hoveredValuation.daily_return_pct) }}</span><span>沪深300ETF累计收益 {{ hoveredReturn.benchmark_return_pct == null ? ('benchmark_market_closed' in hoveredReturn && hoveredReturn.benchmark_market_closed ? '休市' : '—') : formatDailyReturn(hoveredReturn.benchmark_return_pct) }}</span><span>沪深300ETF当日收益 {{ 'benchmark_daily_return_pct' in hoveredReturn && hoveredReturn.benchmark_daily_return_pct != null ? formatDailyReturn(hoveredReturn.benchmark_daily_return_pct) : '—' }}</span></div><div class="return-date-axis"><span v-for="(tick, index) in returnChart.dateTicks" :key="tick.date" :class="{ first: index === 0, last: index === returnChart.dateTicks.length - 1 }" :style="{ left: `${tick.x}%` }">{{ tick.date }}</span></div></div></div><p class="muted">基准以 2026-11-21 后首个交易日（{{ comparison?.start_date ?? '等待回补' }}）收盘价为起点，使用不复权价格，不含分红；账户首日可能在盘中成交。<span v-if="!comparison || returnChart.points.some(point => point.benchmark_return_pct == null && (!('benchmark_market_closed' in point) || point.benchmark_market_closed !== true) && (!comparison?.start_date || point.date >= comparison.start_date))">部分基准数据暂不可用，后台将自动补齐。</span></p></template><p v-else class="muted">暂无收盘估值数据</p></div><p class="muted">{{ latestValuation ? '最近收盘估值' : '最近调仓估值' }}：{{ overview?.as_of ? formatTime(overview.as_of) : overview?.date }}。资产并非实时行情估值。</p><table><thead><tr><th>持仓标的</th><th>数量</th></tr></thead><tbody><tr v-for="(position, symbol) in overview?.positions" :key="symbol"><td>{{ symbol }}</td><td>{{ position.quantity }}</td></tr></tbody></table><p v-if="!Object.keys(overview?.positions ?? {}).length" class="muted">当前空仓</p><div class="trade-history"><div class="trade-heading"><h3>操作记录</h3><span>模拟成交 · 按日期倒序</span></div><p v-if="fillsError" class="error">{{ fillsError }}</p><p v-if="loadingFills && !fills.length" class="muted">正在加载操作记录…</p><p v-else-if="!fills.length && !fillsError" class="muted">暂无成交记录</p><div v-if="fills.length" class="trade-table"><table><thead><tr><th>日期</th><th>时间</th><th>方向</th><th>标的</th><th>数量</th><th>成交价</th><th>成交金额</th><th>佣金</th></tr></thead><tbody><tr v-for="fill in fills" :key="fill.date + fill.fill_id"><td>{{ fill.date }}</td><td>{{ formatFillTime(fill.executed_at) }}</td><td><span class="trade-side" :class="fill.side">{{ fill.side === 'buy' ? '买入' : '卖出' }}</span></td><td>{{ fill.symbol }}</td><td>{{ fill.quantity.toLocaleString() }}</td><td>¥ {{ fill.price }}</td><td>¥ {{ formatMoney(fill.amount) }}</td><td>¥ {{ formatMoney(fill.commission) }}</td></tr></tbody></table></div><button v-if="hasMoreFills || (fillsError && !fills.length)" class="load-fills" :disabled="loadingFills" @click="loadFills()">{{ loadingFills ? '加载中…' : fillsError ? '重试' : '加载更多' }}</button><div class="daily-results-action"><button @click="openDailyResults">查看每日交易结果表</button></div></div></template></section>
     <dialog ref="dailyDialog" class="daily-dialog" aria-labelledby="daily-title"><div class="section-title"><h2 id="daily-title">每日交易结果 · {{ dailyAccount }}</h2><button @click="dailyDialog?.close()">关闭</button></div><p class="muted">按日期倒序显示账户的交易结果与估值记录。</p><p v-if="dailyLoading" class="muted">正在加载…</p><p v-else-if="dailyError" class="error">{{ dailyError }} <button @click="openDailyResults">重试</button></p><p v-else-if="!dailyResults.length" class="muted">暂无每日结果记录</p><div v-else class="daily-table"><table><thead><tr><th>日期</th><th>交易结果</th><th>估值结果</th><th>估值状态</th><th>估值错误</th><th>更新时间</th></tr></thead><tbody><tr v-for="row in dailyResults" :key="row.day"><td>{{ row.day }}</td><td><details v-if="row.execution_payload"><summary>查看交易结果</summary><pre>{{ prettyPayload(row.execution_payload) }}</pre></details><span v-else>—</span></td><td><details v-if="row.valuation_payload"><summary>查看估值结果</summary><pre>{{ prettyPayload(row.valuation_payload) }}</pre></details><span v-else>—</span></td><td>{{ row.valuation_status }}</td><td>{{ row.valuation_error || '—' }}</td><td>{{ row.updated_at ? formatTime(row.updated_at) : '—' }}</td></tr></tbody></table></div></dialog>
     <section class="candles-section">
       <div class="candle-heading"><div><h2>策略标的</h2><p class="muted">最近 90 个自然日 · 前复权收盘价 · 相对首个收盘价涨跌幅</p></div><div class="candle-legend" aria-label="选择显示的标的"><button v-for="(symbol, index) in candleData?.symbols ?? []" :key="symbol" :class="{ mutedSymbol: hiddenSymbols.includes(symbol) }" :aria-pressed="!hiddenSymbols.includes(symbol)" @click="toggleSymbol(symbol)"><i :style="{ background: candleColors[index % candleColors.length] }"></i>{{ symbol }}</button></div></div>
