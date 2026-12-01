@@ -4,7 +4,6 @@ import logging
 import math
 import pandas as pd
 import re
-import threading
 import time as clock
 from akshare.utils.context import config as ak_config
 from datetime import datetime, time, timedelta
@@ -22,8 +21,6 @@ class MarketDataError(RuntimeError):
 
 
 class MarketProvider:
-    _calendar_lock = threading.Lock()
-
     def __init__(self, timeout, logger=None):
         self.logger = logger or logging.getLogger(__name__)
         settings = timeout if isinstance(timeout, dict) else None
@@ -103,8 +100,7 @@ class MarketProvider:
 
     def trading_calendar(self):
         """获取完整交易日历，沿用行情请求超时和间隔配置。"""
-        with self._calendar_lock:
-            return sorted(set(self._request(ak.calendar_trade_date_hist_sina)['trade_date']))
+        return sorted(set(self._request(ak.calendar_trade_date_hist_sina)['trade_date']))
 
     def get_daily_candles(self, symbol, start, end):
         """获取前复权日 K 线。"""
