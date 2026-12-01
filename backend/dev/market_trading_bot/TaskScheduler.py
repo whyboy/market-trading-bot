@@ -10,6 +10,7 @@ from market_trading_bot.log.StrategyLogger import strategy_logging
 from market_trading_bot.market.MarketProvider import MarketProvider, SHANGHAI
 from market_trading_bot.notification.PushNotifier import PushNotifier
 from market_trading_bot.service.AccountService import AccountService
+from market_trading_bot.service.BenchmarkService import BenchmarkService
 from market_trading_bot.strategy.ETFRotationStrategyImpl import ETFRotationStrategyImpl
 from market_trading_bot.task.CandleRefreshTask import CandleRefreshTask
 from market_trading_bot.task.DailyAccountSettlementTask import DailyAccountSettlementTask
@@ -104,6 +105,10 @@ class TaskScheduler:
             self.candle_task = CandleRefreshTask(self.settings, self.configs)
             self.timer.add_job(self.candle_task.run, 'interval', minutes=5, next_run_time=self.now(),
                                id='_candles', coalesce=True, max_instances=1)
+            benchmark = BenchmarkService(self.root / self.settings['storage']['data_dir'], self.settings)
+            instance_ids = [instance['id'] for config in self.configs.values() for instance in config.get('instances', [])]
+            self.timer.add_job(benchmark.refresh, 'interval', minutes=5, next_run_time=self.now(),
+                               args=[instance_ids], id='_benchmark', coalesce=True, max_instances=1)
             self.timer.start()
             # 启动时先准备当天日历；晚于收盘估值时间启动时补做估值和日报。
             self.prepare_calendar_context()

@@ -1,0 +1,84 @@
+"""共享沪深300ETF收盘价缓存及账户收益比较。"""
+import json
+import logging
+import sqlite3
+from contextlib import closing
+from datetime import date, timedelta
+from decimal import Decimal
+from market_trading_bot.market.MarketProvider import MarketProvider
+from market_trading_bot.repository.DailyResultsRepository import DailyResultsRepository
+from market_trading_bot.service.AccountService import AccountService
+
+
+class BenchmarkService:
+    symbol = '510300.XSHG'
+
+    def __init__(self, directory, settings):
+        self.directory = directory
+        self.settings = settings
+        self.database = directory / 'benchmark.sqlite3'
+
+    def _connect(self):
+        self.directory.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(self.database, timeout=30)
+        connection.execute('CREATE TABLE IF NOT EXISTS closes (symbol TEXT NOT NULL, day TEXT NOT NULL, price TEXT NOT NULL, PRIMARY KEY(symbol, day))')
+        return connection
+
+    def comparison(self, instance_id):
+        valuations = AccountService.get_valuations(self.directory, instance_id)
+        ledger = self.directory / instance_id / 'ledger.sqlite3'
+        start = None
+        if ledger.exists():
+            with closing(sqlite3.connect(f'{ledger.resolve().as_uri()}?mode=ro', uri=True)) as connection:
+                row = DailyResultsRepository.first_execution(connection).fetchone()
+                if row:
+                    start = json.loads(row[0])['date']
+        prices = {}
+        if self.database.exists():
+            with closing(sqlite3.connect(f'{self.database.resolve().as_uri()}?mode=ro', uri=True)) as connection:
+                prices = dict(connection.execute('SELECT day, price FROM closes WHERE symbol=?', (self.symbol,)))
+        baseline = Decimal(prices[start]) if start in prices else None
+        points = []
+        for item in valuations:
+            price = prices.get(item['date'])
+            benchmark = str((Decimal(price) / baseline - 1) * 100) if baseline and price and item['date'] >= start else None
+            points.append({'date': item['date'], 'account_return_pct': item['cumulative_return_pct'],
+                           'benchmark_return_pct': benchmark})
+        return {'symbol': self.symbol, 'start_date': start, 'points': points}
+
+    def refresh(self, instance_ids):
+        """只补账户起点及估值日期缺少的价格；分段请求并保留已取得的数据。"""
+        needed = set()
+        for instance_id in instance_ids:
+            try:
+                comparison = self.comparison(instance_id)
+                if comparison['start_date']:
+                    needed.add(comparison['start_date'])
+                    needed.update(point['date'] for point in comparison['points'])
+            except Exception:
+                logging.getLogger(__name__).exception('读取账户基准日期失败: %s', instance_id)
+        if not needed:
+            return
+        with closing(self._connect()) as connection:
+            cached = {row[0] for row in connection.execute('SELECT day FROM closes WHERE symbol=?', (self.symbol,))}
+        missing = sorted(needed - cached)
+        if not missing:
+            return
+        market = MarketProvider(self.settings['market'])
+        while missing:
+            start = date.fromisoformat(missing[0])
+            end = min(start + timedelta(days=299), date.fromisoformat(missing[-1]))
+            requested = [day for day in missing if day <= end.isoformat()]
+            try:
+                daily = market.get_daily_closes(self.symbol, start.isoformat(), end.isoformat(), adjust='')
+                rows = []
+                for row in daily.itertuples(index=False, name=None):
+                    day = str(row[0])[:10]
+                    price = Decimal(str(row[1]))
+                    if start.isoformat() <= day <= end.isoformat() and price.is_finite() and price > 0:
+                        rows.append((self.symbol, day, str(price)))
+                with closing(self._connect()) as connection, connection:
+                    connection.executemany('INSERT OR IGNORE INTO closes(symbol, day, price) VALUES (?, ?, ?)', rows)
+            except Exception:
+                logging.getLogger(__name__).exception('基准行情补齐失败: %s 至 %s', start, end)
+            missing = missing[len(requested):]

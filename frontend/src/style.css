@@ -103,3 +103,7 @@ footer { margin: 28px 0 0; text-align: center; }
 .daily-table td { vertical-align: top; }
 .daily-table summary { cursor: pointer; white-space: nowrap; }
 .daily-table pre { max-width: 420px; max-height: 300px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.return-chart svg polyline.benchmark-line { stroke: #df9448; }
+.return-chart svg circle.benchmark-point { fill: #df9448; }
+.chart-summary .benchmark-label { color: #b76c25; }

@@ -8,6 +8,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from market_trading_bot.service.AccountService import AccountService
+from market_trading_bot.service.BenchmarkService import BenchmarkService
 from market_trading_bot.service.DailyResultsService import DailyResultsService
 from market_trading_bot.TaskScheduler import TaskScheduler
 from pathlib import Path
@@ -82,6 +83,17 @@ def account_valuations(instance_id: str):
     if not any(instance['id'] == instance_id for item in load_strategies() for instance in item.get('instances', [])):
         raise HTTPException(404, '账户不存在')
     return AccountService.get_valuations(ROOT / load_settings()['storage']['data_dir'], instance_id)
+
+
+@app.get('/api/accounts/{instance_id}/return-comparison')
+def account_return_comparison(instance_id: str):
+    """读取账户收益及共享基准缓存。"""
+    if not re.fullmatch(r'[A-Za-z0-9_-]+', instance_id):
+        raise HTTPException(404, '账户不存在')
+    if not any(instance['id'] == instance_id for item in load_strategies() for instance in item.get('instances', [])):
+        raise HTTPException(404, '账户不存在')
+    settings = load_settings()
+    return BenchmarkService(ROOT / settings['storage']['data_dir'], settings).comparison(instance_id)
 
 
 @app.get('/api/accounts/{instance_id}/daily-results')
