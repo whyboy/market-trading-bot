@@ -138,6 +138,41 @@ backend/.venv/bin/python backend/main.py
 
 请备份整个实例目录，不要通过修改 CSV 调整账户。更换 ETF 池前必须先处理已有持仓，否则缺少持仓行情时运行会停止。
 
+### SQLite 表和字段
+
+每个实例的 `data/<instance_id>/ledger.sqlite3` 包含以下两张表。
+
+`account`：账户基本信息，固定只有一条记录。
+
+| 字段 | 类型与约束 | 含义 |
+|---|---|---|
+| `id` | INTEGER，主键，固定为 1 | 账户记录标识 |
+| `initial_cash` | TEXT，非空 | 开户资金 |
+| `instance_id` | TEXT，非空，默认为空字符串 | 实例标识 |
+| `strategy_id` | TEXT，非空，默认为空字符串 | 策略标识 |
+| `created_at` | TEXT，非空，默认为空字符串 | 创建时间 |
+
+`daily_results`：每个日期一行，交易结果和收盘估值以 JSON 文本保存。
+
+| 字段 | 类型与约束 | 含义 |
+|---|---|---|
+| `day` | TEXT，主键 | 日期 |
+| `execution_payload` | TEXT，可为空 | 当日交易结果 |
+| `valuation_payload` | TEXT，可为空 | 收盘估值及账户收益 |
+| `valuation_status` | TEXT，非空，默认为 `pending` | 估值状态 |
+| `valuation_error` | TEXT，非空，默认为空字符串 | 估值错误信息 |
+| `updated_at` | TEXT，非空，默认为空字符串 | 估值状态更新时间 |
+
+数据目录下共享的 `benchmark.sqlite3` 包含 `closes` 表，缓存基准行情：
+
+| 字段 | 类型与约束 | 含义 |
+|---|---|---|
+| `symbol` | TEXT，非空，联合主键 | 标的代码 |
+| `day` | TEXT，非空，联合主键 | 行情日期 |
+| `price` | TEXT，非空 | 不复权收盘价 |
+
+基准累计收益率和每日收益率在查询时根据缓存的收盘价计算，不单独保存在表中。
+
 ### CSV 字段
 
 | 字段 | 含义 |
