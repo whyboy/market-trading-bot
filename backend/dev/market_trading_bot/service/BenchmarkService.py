@@ -23,6 +23,7 @@ class BenchmarkService:
         self.directory.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(self.database, timeout=30)
         connection.execute('CREATE TABLE IF NOT EXISTS closes (symbol TEXT NOT NULL, day TEXT NOT NULL, price TEXT NOT NULL, PRIMARY KEY(symbol, day))')
+        connection.execute('CREATE TABLE IF NOT EXISTS baselines (execution_day TEXT PRIMARY KEY, trading_day TEXT NOT NULL)')
         return connection
 
     def comparison(self, instance_id):
@@ -34,11 +35,16 @@ class BenchmarkService:
                 row = DailyResultsRepository.first_execution(connection).fetchone()
                 if row:
                     start = json.loads(row[0])['date']
+        execution_day = start
+        baseline_day = None
         prices = {}
         if self.database.exists():
             with closing(sqlite3.connect(f'{self.database.resolve().as_uri()}?mode=ro', uri=True)) as connection:
                 prices = dict(connection.execute('SELECT day, price FROM closes WHERE symbol=?', (self.symbol,)))
-        baseline = Decimal(prices[start]) if start in prices else None
+                if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='baselines'").fetchone():
+                    row = connection.execute('SELECT trading_day FROM baselines WHERE execution_day=?', (execution_day,)).fetchone()
+                    baseline_day = row[0] if row else None
+        baseline = Decimal(prices[baseline_day]) if baseline_day in prices else None
         points = []
         for item in valuations:
             price = prices.get(item['date'])
@@ -49,29 +55,46 @@ class BenchmarkService:
             points.append({'date': item['date'], 'account_return_pct': item['cumulative_return_pct'],
                            'benchmark_return_pct': benchmark, 'benchmark_daily_return_pct': daily,
                            'comparison_date': comparison_date})
-        return {'symbol': self.symbol, 'start_date': start, 'points': points}
+        return {'symbol': self.symbol, 'start_date': baseline_day, 'execution_date': execution_day, 'points': points}
 
     def refresh(self, instance_ids):
         """只补账户起点及估值日期缺少的价格；分段请求并保留已取得的数据。"""
         needed = set()
+        execution_days = set()
         for instance_id in instance_ids:
             try:
                 comparison = self.comparison(instance_id)
-                if comparison['start_date']:
-                    needed.add(comparison['start_date'])
+                if comparison['execution_date']:
+                    execution_days.add(comparison['execution_date'])
                     needed.update(point['date'] for point in comparison['points'])
                     needed.update(point['comparison_date'] for point in comparison['points']
                                   if re.fullmatch(r'\d{4}-\d{2}-\d{2}', point['comparison_date']))
             except Exception:
                 logging.getLogger(__name__).exception('读取账户基准日期失败: %s', instance_id)
-        if not needed:
+        if not execution_days:
             return
+        market = MarketProvider(self.settings['market'])
+        with closing(self._connect()) as connection:
+            baselines = dict(connection.execute('SELECT execution_day, trading_day FROM baselines'))
+        missing_baselines = execution_days - baselines.keys()
+        if missing_baselines:
+            try:
+                calendar = market.trading_calendar()
+                for execution_day in missing_baselines:
+                    earlier = [day for day in calendar if day < date.fromisoformat(execution_day)]
+                    if earlier:
+                        baselines[execution_day] = max(earlier).isoformat()
+                with closing(self._connect()) as connection, connection:
+                    connection.executemany('INSERT OR IGNORE INTO baselines(execution_day, trading_day) VALUES (?, ?)',
+                                           [(day, baselines[day]) for day in missing_baselines if day in baselines])
+            except Exception:
+                logging.getLogger(__name__).exception('读取基准交易日历失败')
+        needed.update(baselines[day] for day in execution_days if day in baselines)
         with closing(self._connect()) as connection:
             cached = {row[0] for row in connection.execute('SELECT day FROM closes WHERE symbol=?', (self.symbol,))}
         missing = sorted(needed - cached)
         if not missing:
             return
-        market = MarketProvider(self.settings['market'])
         while missing:
             start = date.fromisoformat(missing[0])
             end = min(start + timedelta(days=299), date.fromisoformat(missing[-1]))
