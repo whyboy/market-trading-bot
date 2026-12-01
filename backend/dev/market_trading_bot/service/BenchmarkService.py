@@ -1,6 +1,7 @@
 """共享沪深300ETF收盘价缓存及账户收益比较。"""
 import json
 import logging
+import re
 import sqlite3
 from contextlib import closing
 from datetime import date, timedelta
@@ -42,8 +43,12 @@ class BenchmarkService:
         for item in valuations:
             price = prices.get(item['date'])
             benchmark = str((Decimal(price) / baseline - 1) * 100) if baseline and price and item['date'] >= start else None
+            comparison_date = item.get('comparison_date') or ''
+            previous_price = prices.get(comparison_date) if re.fullmatch(r'\d{4}-\d{2}-\d{2}', comparison_date) else None
+            daily = str((Decimal(price) / Decimal(previous_price) - 1) * 100) if price and previous_price else None
             points.append({'date': item['date'], 'account_return_pct': item['cumulative_return_pct'],
-                           'benchmark_return_pct': benchmark})
+                           'benchmark_return_pct': benchmark, 'benchmark_daily_return_pct': daily,
+                           'comparison_date': comparison_date})
         return {'symbol': self.symbol, 'start_date': start, 'points': points}
 
     def refresh(self, instance_ids):
@@ -55,6 +60,8 @@ class BenchmarkService:
                 if comparison['start_date']:
                     needed.add(comparison['start_date'])
                     needed.update(point['date'] for point in comparison['points'])
+                    needed.update(point['comparison_date'] for point in comparison['points']
+                                  if re.fullmatch(r'\d{4}-\d{2}-\d{2}', point['comparison_date']))
             except Exception:
                 logging.getLogger(__name__).exception('读取账户基准日期失败: %s', instance_id)
         if not needed:

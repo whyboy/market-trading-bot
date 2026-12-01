@@ -31,6 +31,24 @@ class BenchmarkServiceTests(unittest.TestCase):
                 service.refresh(['account'])
                 self.assertEqual(provider.return_value.get_daily_closes.call_count, 2)
 
+    def test_daily_return_uses_valuation_comparison_date(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            account = AccountService(root, 'account')
+            with sqlite3.connect(account.database) as connection:
+                connection.execute('INSERT INTO daily_results(day, execution_payload, valuation_payload, valuation_status) VALUES (?, ?, ?, ?)',
+                                   ('2026-11-23', json.dumps({'date': '2026-11-23'}),
+                                    json.dumps({'date': '2026-11-23', 'comparison_date': '2026-11-20', 'cumulative_return_pct': '1'}), 'success'))
+            service = BenchmarkService(root, {'market': {}})
+            frame = pd.DataFrame([('2026-11-20', '4'), ('2026-11-23', '4.2')], columns=['日期', '收盘'])
+            with patch('market_trading_bot.service.BenchmarkService.MarketProvider') as provider:
+                provider.return_value.get_daily_closes.return_value = frame
+                service.refresh(['account'])
+                point = service.comparison('account')['points'][0]
+                self.assertEqual(point['benchmark_daily_return_pct'], '5.00')
+                self.assertEqual(point['comparison_date'], '2026-11-20')
+                self.assertEqual(provider.return_value.get_daily_closes.call_args.args[1:3], ('2026-11-20', '2026-11-23'))
+
     def test_failure_preserves_account_returns(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

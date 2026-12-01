@@ -63,6 +63,10 @@ footer { margin: 28px 0 0; text-align: center; }
 .metrics strong.loss { color: #c64b48; }
 .metrics strong .pnl-arrow { display: inline; margin: 0 3px 0 0; color: inherit; font-size: 11px; }
 .metrics strong small { font-size: 12px; font-weight: 500; }
+.daily-benchmark { margin: 6px 0 0; color: #596d63; font-size: 12px; }
+.metrics .daily-benchmark span { display: inline; color: inherit; font-size: inherit; }
+.metrics .daily-benchmark span.gain { color: #22845b; }
+.metrics .daily-benchmark span.loss { color: #c64b48; }
 .daily-pnl-dates { margin: 6px 0 0; color: #596d63; font-size: 11px; line-height: 1.5; }
 .return-chart { margin: 24px 0; padding: 20px; border: 1px solid #edf2ef; border-radius: 10px; background: #fbfdfb; }
 .chart-heading, .chart-dates { display: flex; justify-content: space-between; gap: 12px; }

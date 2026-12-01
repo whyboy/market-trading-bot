@@ -7,7 +7,7 @@ type ScheduledTask = { instance_id: string; next_execution_at?: string; last_exe
 type Runtime = { online: boolean; state: string; health?: string; heartbeat_scope?: string; is_trading_day?: boolean | null; scheduler_enabled?: boolean; scheduler_error?: string; scheduled_tasks?: ScheduledTask[]; started_at?: string; heartbeat_at?: string; uptime_seconds?: number; last_execution?: { success: boolean; error?: string; finished_at: string } }
 type Account = { initialized: boolean; as_of?: string; date?: string; cash?: string; equity?: string; initial_cash?: string; positions?: Record<string, { quantity: number }> }
 type Valuation = { date: string; as_of?: string; cash: string; equity: string; positions: Record<string, { quantity: number }>; comparison_date?: string; daily_pnl?: string; daily_return_pct?: string; cumulative_return_pct: string }
-type Comparison = { symbol: string; start_date: string | null; points: { date: string; account_return_pct: string; benchmark_return_pct: string | null }[] }
+type Comparison = { symbol: string; start_date: string | null; points: { date: string; account_return_pct: string; benchmark_return_pct: string | null; benchmark_daily_return_pct: string | null; comparison_date: string }[] }
 type DailyResult = { day: string; execution_payload: string | null; valuation_payload: string | null; valuation_status: string; valuation_error: string; updated_at: string }
 type Fill = { fill_id: string; date: string; executed_at?: string; symbol: string; side: 'buy' | 'sell'; quantity: number; price: string; amount: string; commission: string }
 type Candle = { date: string; open: number; high: number; low: number; close: number }
@@ -39,6 +39,7 @@ const today = ref(beijingDate.format())
 const latestValuation = computed(() => valuations.value[valuations.value.length - 1])
 const overview = computed(() => latestValuation.value ?? account.value)
 const todayValuation = computed(() => valuations.value.find(item => item.date === today.value && item.daily_pnl != null))
+const todayBenchmark = computed(() => comparison.value?.points.find(point => point.date === todayValuation.value?.date && point.comparison_date === todayValuation.value?.comparison_date)?.benchmark_daily_return_pct ?? null)
 const chartValues = computed(() => valuations.value.filter(item => item.cumulative_return_pct != null && Number.isFinite(Number(item.cumulative_return_pct))))
 const returnChart = computed(() => {
   const points = comparison.value?.points ?? chartValues.value.map(item => ({ date: item.date, account_return_pct: item.cumulative_return_pct, benchmark_return_pct: null }))
@@ -246,6 +247,7 @@ async function fetchJson<T>(path: string): Promise<T> {
             <span v-if="Number(todayValuation.daily_pnl) !== 0" class="pnl-arrow" aria-hidden="true">{{ Number(todayValuation.daily_pnl) > 0 ? '▲' : '▼' }}</span>¥ {{ formatMoney(todayValuation.daily_pnl) }}
             <small v-if="todayValuation.daily_return_pct != null">({{ formatDailyReturn(todayValuation.daily_return_pct) }})</small>
           </strong>
+          <p class="daily-benchmark">基准今日收益 <span :class="{ gain: todayBenchmark != null && Number(todayBenchmark) > 0, loss: todayBenchmark != null && Number(todayBenchmark) < 0 }">{{ todayBenchmark == null ? '—' : formatDailyReturn(todayBenchmark) }}</span></p>
           <p class="daily-pnl-dates">估值日 {{ todayValuation.date }}<br>比较基准 {{ todayValuation.comparison_date || '—' }}</p>
         </template>
         <strong v-else>—</strong>
