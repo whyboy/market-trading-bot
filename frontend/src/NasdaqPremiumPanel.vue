@@ -217,7 +217,7 @@ const trendPanels = computed(() => {
                     </template>
                     <span v-else>{{ row.status === 'ready' ? '空档' : '—' }}</span>
                   </td>
-                  <td><strong>{{ row[`${side}_total`] === null ? '—' : money.format(row[`${side}_total`]!) }}</strong></td>
+                  <td><strong>{{ row[`${side}_total`] === null ? '—' : `${(row[`${side}_total`]! / 10000).toFixed(1)}w` }}</strong></td>
                 </template>
               </tr>
             </tbody>
