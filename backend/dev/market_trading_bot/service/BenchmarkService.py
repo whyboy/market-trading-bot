@@ -22,6 +22,7 @@ class BenchmarkService:
         self.directory.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(self.database, timeout=30)
         connection.execute('CREATE TABLE IF NOT EXISTS closes (symbol TEXT NOT NULL, day TEXT NOT NULL, price TEXT NOT NULL, PRIMARY KEY(symbol, day))')
+        connection.execute('CREATE TABLE IF NOT EXISTS calendar_days (day TEXT PRIMARY KEY, is_trading INTEGER NOT NULL)')
         connection.execute('CREATE TABLE IF NOT EXISTS baselines (execution_day TEXT PRIMARY KEY, trading_day TEXT NOT NULL)')
         return connection
 
@@ -29,9 +30,12 @@ class BenchmarkService:
         valuations = AccountService.get_valuations(self.directory, instance_id)
         baseline_day = None
         prices = {}
+        calendar = {}
         if self.database.exists():
             with closing(sqlite3.connect(f'{self.database.resolve().as_uri()}?mode=ro', uri=True)) as connection:
                 prices = dict(connection.execute('SELECT day, price FROM closes WHERE symbol=?', (self.symbol,)))
+                if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='calendar_days'").fetchone():
+                    calendar = dict(connection.execute('SELECT day, is_trading FROM calendar_days'))
                 if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='baselines'").fetchone():
                     row = connection.execute('SELECT trading_day FROM baselines WHERE execution_day=?', (self.start_date.isoformat(),)).fetchone()
                     baseline_day = row[0] if row else None
@@ -45,7 +49,8 @@ class BenchmarkService:
             daily = str((Decimal(price) / Decimal(previous_price) - 1) * 100) if price and previous_price else None
             points.append({'date': item['date'], 'account_return_pct': item['cumulative_return_pct'],
                            'benchmark_return_pct': benchmark, 'benchmark_daily_return_pct': daily,
-                           'comparison_date': comparison_date})
+                           'comparison_date': comparison_date,
+                           'benchmark_market_closed': calendar.get(item['date']) == 0 if item['date'] in calendar else None})
         return {'symbol': self.symbol, 'start_date': baseline_day, 'points': points}
 
     def refresh(self):
@@ -61,6 +66,11 @@ class BenchmarkService:
             if not days:
                 return
             with closing(self._connect()) as connection, connection:
+                trading_days = set(days)
+                covered_until = min(today, max(calendar))
+                dates = (self.start_date + timedelta(days=i) for i in range((covered_until - self.start_date).days + 1))
+                connection.executemany('INSERT OR REPLACE INTO calendar_days(day, is_trading) VALUES (?, ?)',
+                                       [(day.isoformat(), int(day in trading_days)) for day in dates])
                 connection.execute('INSERT OR REPLACE INTO baselines(execution_day, trading_day) VALUES (?, ?)',
                                    (self.start_date.isoformat(), days[0].isoformat()))
                 cached = {row[0] for row in connection.execute('SELECT day FROM closes WHERE symbol=?', (self.symbol,))}

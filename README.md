@@ -171,6 +171,8 @@ backend/.venv/bin/python backend/main.py
 | `day` | TEXT，非空，联合主键 | 行情日期 |
 | `price` | TEXT，非空 | 不复权收盘价 |
 
+`calendar_days` 表记录基准日期范围内的交易日历：`day`（TEXT，主键）为日期，`is_trading`（INTEGER，非空）为是否交易日（1 或 0）。
+
 `baselines` 表记录基准日期：`execution_day`（TEXT，主键）为固定起始日期，`trading_day`（TEXT，非空）为该日期及之后的首个交易日。旧版按账户记录的行保留但不再使用。
 
 基准累计收益率和每日收益率在查询时根据缓存的收盘价计算，不单独保存在表中。
