@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "out/gateway",
+    "noEmitOnError": true
+  },
+  "include": [
+    "src/http/index.ts"
+  ]
+}

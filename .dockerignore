@@ -9,3 +9,5 @@ backend/dev/logs
 **/.env
 **/.env.*
 *.log
+
+trading-gateway/

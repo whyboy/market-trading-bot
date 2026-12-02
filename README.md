@@ -397,3 +397,11 @@ Azure 网络安全组放行 TCP `8080` 后，访问 `http://<服务器公网IP>:
 PYTHONPATH=backend/dev backend/.venv/bin/python -m unittest discover -s backend/test -p '*Tests.py'
 npm run build --prefix frontend
 ```
+
+
+## 国金证券交易网关
+
+`trading-gateway/` 提供无界面的 Node.js 交易服务，替代原导入的 Electron / React 桌面源码。
+Python 可通过 `TradingGatewayClient` 调用登录、资金持仓、委托和成交查询，以及显式启用后的交易接口。
+网关使用独立的 Docker Compose `gateway` profile，现有模拟策略尚未自动接入实盘交易。
+部署、接口和 Python 示例见 [交易网关文档](trading-gateway/README.md)。

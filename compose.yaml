@@ -17,6 +17,28 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+  trading-gateway:
+    profiles: [gateway]
+    build: ./trading-gateway
+    image: market-trading-gateway:local
+    init: true
+    restart: unless-stopped
+    environment:
+      TRADING_GATEWAY_HOST: 0.0.0.0
+      TRADING_GATEWAY_TOKEN: ${TRADING_GATEWAY_TOKEN:-}
+      TRADING_GATEWAY_ALLOW_WRITES: ${TRADING_GATEWAY_ALLOW_WRITES:-false}
+    ports:
+      - "${TRADING_GATEWAY_BIND_ADDRESS:-127.0.0.1}:${TRADING_GATEWAY_PORT:-8090}:8090"
+    volumes:
+      - trading-gateway-data:/app/data
+    stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
 volumes:
   trading-data:
   trading-logs:
+  trading-gateway-data:
