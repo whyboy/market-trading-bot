@@ -339,8 +339,8 @@ onMounted(async () => {
     <div class="login-intro">
       <p class="eyebrow">MARKET / TRADING</p>
       <div class="brand-mark">↗</div>
-      <h1>交易，从容一点。</h1>
-      <p>查看持仓，掌握资金。<br />让每一次买卖都清晰可见。</p>
+      <h1>我们终将<br />财富自由。</h1>
+      <p>保持耐心，尊重纪律。<br />把每一步走稳，让时间见证积累。</p>
     </div>
     <section class="login-card">
       <p class="eyebrow">WELCOME BACK</p>
@@ -393,72 +393,74 @@ onMounted(async () => {
     </div>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <div class="trading-layout">
-      <div class="portfolio">
-        <section class="asset-card">
+      <section class="asset-card">
+        <div class="asset-main">
           <p class="eyebrow">ACCOUNT OVERVIEW</p>
           <p class="asset-label">账户总资产（元）</p>
           <strong class="total">{{ money(funds?.totalAssets) }}</strong>
-          <div class="asset-details">
-            <div>
-              <span>可用资金</span
-              ><strong>{{ money(funds?.availableCash) }}</strong>
-            </div>
-            <div>
-              <span>持仓市值</span
-              ><strong>{{ money(funds?.marketValue) }}</strong>
-            </div>
+        </div>
+        <div class="asset-details">
+          <div>
+            <span>可用资金</span
+            ><strong>{{ money(funds?.availableCash) }}</strong>
           </div>
-          <p class="snapshot">券商资金与持仓快照 · 点击刷新更新</p>
-        </section>
-        <section class="holdings">
-          <div class="section-title">
-            <h2>
-              我的持仓 <span class="count">{{ positions.length }}</span>
-            </h2>
-            <button :disabled="loading" @click="refresh">
-              {{ loading ? "刷新中…" : "刷新" }}
-            </button>
+          <div>
+            <span>持仓市值</span
+            ><strong>{{ money(funds?.marketValue) }}</strong>
           </div>
-          <div v-if="loading" class="empty" role="status">正在加载持仓…</div>
-          <div v-else-if="!positions.length" class="empty">
-            <span class="empty-icon">▤</span><strong>当前暂无持仓</strong>
-            <p>持仓以券商查询结果为准</p>
-          </div>
-          <div v-else class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>证券代码</th>
-                  <th>持有份额</th>
-                  <th>可卖份额</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr
-                  v-for="position in positions"
-                  :key="`${position.stockCode}-${position.stockName}`"
-                >
-                  <td class="security">
-                    {{ position.stockName
-                    }}<small class="stock-code">{{ position.stockCode }}</small>
-                  </td>
-                  <td>{{ position.quantity }}</td>
-                  <td>{{ position.availableQuantity }}</td>
-                  <td>
-                    <button class="text-button" @click="sell(position)">
-                      卖出
-                    </button>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
-      </div>
+        </div>
+        <p class="snapshot">券商资金与持仓快照 · 点击刷新更新</p>
+      </section>
+      <section class="holdings">
+        <div class="section-title">
+          <h2>
+            我的持仓 <span class="count">{{ positions.length }}</span>
+          </h2>
+          <button :disabled="loading" @click="refresh">
+            {{ loading ? "刷新中…" : "刷新" }}
+          </button>
+        </div>
+        <div v-if="loading" class="empty" role="status">正在加载持仓…</div>
+        <div v-else-if="!positions.length" class="empty">
+          <span class="empty-icon">▤</span><strong>当前暂无持仓</strong>
+          <p>持仓以券商查询结果为准</p>
+        </div>
+        <div v-else class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>证券代码</th>
+                <th>持有份额</th>
+                <th>可卖份额</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="position in positions"
+                :key="`${position.stockCode}-${position.stockName}`"
+              >
+                <td class="security">
+                  {{ position.stockName
+                  }}<small class="stock-code">{{ position.stockCode }}</small>
+                </td>
+                <td>{{ position.quantity }}</td>
+                <td>{{ position.availableQuantity }}</td>
+                <td>
+                  <button class="text-button" @click="sell(position)">
+                    卖出
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
       <section class="order-card">
-        <p class="eyebrow">NEW ORDER</p>
-        <h2>买卖委托</h2>
+        <div class="section-title">
+          <h2>买卖委托</h2>
+          <span class="order-type">限价委托</span>
+        </div>
         <div class="side-tabs" role="group" aria-label="买卖方向">
           <button
             :class="{ active: side === 'buy' }"
