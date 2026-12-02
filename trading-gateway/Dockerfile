@@ -18,7 +18,7 @@ RUN pnpm install --prod --frozen-lockfile --ignore-scripts \
     && mkdir /app/data && chown node:node /app/data
 COPY --from=build /app/out/gateway/ ./out/gateway/
 USER node
-EXPOSE 8090
+EXPOSE 8092
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD node -e "fetch('http://127.0.0.1:8090/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"
+    CMD node -e "fetch('http://127.0.0.1:8092/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"
 CMD ["node", "out/gateway/http/index.js"]

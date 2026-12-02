@@ -12,16 +12,16 @@ ETF 动量轮动程序，支持定时模拟调仓，以及独立的券商登录�
 
 | Docker 服务 | 职责 | 默认宿主机端口 |
 |---|---|---|
-| `trading-web` | 前端页面及交易请求转发 | `127.0.0.1:8082` |
-| `trading-gateway` | Node.js HTTP 接口：券商登录、资金持仓、买卖 | `127.0.0.1:8090` |
-| `trading` | Python 模拟策略、定时任务及只读 API，独立运行 | `127.0.0.1:8081` |
+| `trading-web` | 前端页面及交易请求转发 | `127.0.0.1:8090` |
+| `trading-gateway` | Node.js HTTP 接口：券商登录、资金持仓、买卖 | `127.0.0.1:8092` |
+| `trading` | Python 模拟策略、定时任务及只读 API，独立运行 | `127.0.0.1:8091` |
 
 ```text
-浏览器 → 宿主机 Nginx :8080 → 前端容器 :8082
+浏览器 → 宿主机 Nginx :8080 → 前端容器 :8090
                               ├─ 页面：直接返回
-                              └─ /browser/* → Node.js 容器 :8090 → 券商
+                              └─ /browser/* → Node.js 容器 :8092 → 券商
 
-Python 容器 :8081：独立运行模拟策略，当前交易页面不调用它
+Python 容器 :8091：独立运行模拟策略，当前交易页面不调用它
 ```
 
 ### 启动
@@ -44,7 +44,7 @@ Python 容器 :8081：独立运行模拟策略，当前交易页面不调用它
 
    仅需券商交易页面时，在命令末尾加 `trading-gateway trading-web` 即可，无需启动 Python。
 
-3. 宿主机 Nginx 使用 [deploy/nginx.conf](deploy/nginx.conf) 将 8080 转发到 8082，备份旧配置、通过 `nginx -t` 后 reload；服务器放行 TCP 8080，然后访问 **http://172.174.114.133:8080/login**。
+3. 宿主机 Nginx 使用 [deploy/nginx.conf](deploy/nginx.conf) 将 8080 转发到 8090，备份旧配置、通过 `nginx -t` 后 reload；服务器放行 TCP 8080，然后访问 **http://172.174.114.133:8080/login**。
 
 登录填写**券商账号和交易密码**。HttpOnly Cookie 会话支持页面刷新，8 小时过期；退出或 Node.js 重启后需重新登录。一个网关实例只支持一个活动账户。当前使用 HTTP，密码和 Cookie 在网络中未加密。
 
@@ -70,10 +70,10 @@ Python 容器 :8081：独立运行模拟策略，当前交易页面不调用它
 
 ```text
 market-trading-bot/
-├── frontend/                              # 券商交易前端，开发端口8080
-├── trading-gateway/                       # Node.js 券商 HTTP 网关，端口8090
+├── frontend/                              # 券商交易前端，开发端口8090
+├── trading-gateway/                       # Node.js 券商 HTTP 网关，端口8092
 ├── backend/
-│   ├── main.py                            # 后端启动入口，默认端口8081
+│   ├── main.py                            # 后端启动入口，默认端口8091
 │   ├── requirements.txt
 │   ├── dev/                               # 后端源码和运行资源，生产环境同样使用
 │   │   ├── logs/                          # 运行日志，启动后生成
@@ -122,7 +122,7 @@ python -m venv backend/.venv
 backend/.venv/bin/python -m pip install -r backend/requirements.txt
 ```
 
-启动后端和每日调度服务（默认端口 `8081`）：
+启动后端和每日调度服务（默认端口 `8091`）：
 
 ```bash
 backend/.venv/bin/python backend/main.py
@@ -357,7 +357,7 @@ backend/.venv/bin/python -m pip install -r backend/requirements.txt
 backend/.venv/bin/python backend/main.py
 ```
 
-Python 默认监听 `127.0.0.1:8081`，自动注册每日模拟任务。Docker 部署见上方“服务与部署”；券商交易页面不使用 Python 提供页面或转发交易请求。
+Python 默认监听 `127.0.0.1:8091`，自动注册每日模拟任务。Docker 部署见上方“服务与部署”；券商交易页面不使用 Python 提供页面或转发交易请求。
 
 - 修改策略配置后执行 `docker compose restart trading`。
 - 账本和日志保存在命名卷；`docker compose down -v` 会删除数据。

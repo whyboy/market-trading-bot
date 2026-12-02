@@ -1,7 +1,7 @@
 import { createGateway } from "./server";
 
 const host = process.env.TRADING_GATEWAY_HOST ?? "127.0.0.1";
-const port = Number(process.env.TRADING_GATEWAY_PORT ?? "8090");
+const port = Number(process.env.TRADING_GATEWAY_PORT ?? "8092");
 const token = process.env.TRADING_GATEWAY_TOKEN ?? "";
 const writeSetting = process.env.TRADING_GATEWAY_ALLOW_WRITES ?? "false";
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid gateway port");

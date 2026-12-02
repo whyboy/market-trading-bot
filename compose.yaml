@@ -6,7 +6,7 @@ services:
     init: true
     restart: unless-stopped
     ports:
-      - "${TRADING_BIND_ADDRESS:-127.0.0.1}:${TRADING_PORT:-8081}:8081"
+      - "${TRADING_BIND_ADDRESS:-127.0.0.1}:${TRADING_PORT:-8091}:8091"
     volumes:
       - trading-data:/app/backend/dev/data
       - trading-logs:/app/backend/dev/logs
@@ -29,7 +29,7 @@ services:
       TRADING_BROWSER_ORIGIN: ${TRADING_BROWSER_ORIGIN:-http://172.174.114.133:8080}
       TRADING_GATEWAY_ALLOW_WRITES: ${TRADING_GATEWAY_ALLOW_WRITES:-false}
     ports:
-      - "${TRADING_GATEWAY_BIND_ADDRESS:-127.0.0.1}:${TRADING_GATEWAY_PORT:-8090}:8090"
+      - "${TRADING_GATEWAY_BIND_ADDRESS:-127.0.0.1}:${TRADING_GATEWAY_PORT:-8092}:8092"
     volumes:
       - trading-gateway-data:/app/data
     stop_grace_period: 20s
@@ -48,7 +48,7 @@ services:
     depends_on:
       - trading-gateway
     ports:
-      - "${TRADING_WEB_BIND_ADDRESS:-127.0.0.1}:${TRADING_WEB_PORT:-8082}:8080"
+      - "${TRADING_WEB_BIND_ADDRESS:-127.0.0.1}:${TRADING_WEB_PORT:-8090}:8090"
 
 volumes:
   trading-data:

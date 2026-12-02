@@ -40,7 +40,7 @@ Token 可使用 `python -c 'import secrets; print(secrets.token_hex(32))'` 在�
 |---|---|---|
 | `TRADING_GATEWAY_TOKEN` | 无，必填 | 至少 32 个字符的共享访问密钥 |
 | `TRADING_GATEWAY_HOST` | `127.0.0.1` | 监听地址 |
-| `TRADING_GATEWAY_PORT` | `8090` | 监听端口 |
+| `TRADING_GATEWAY_PORT` | `8092` | 监听端口 |
 | `TRADING_GATEWAY_ALLOW_WRITES` | `false` | `true` 时允许委托、撤单和银证转账 |
 | `TRADING_API_DATA_DIR` | `~/.trading-api` 等平台配置目录 | 持久保存设备标识；不保存证券密码或交易账本 |
 
@@ -56,9 +56,9 @@ docker compose --profile gateway up -d --build trading-gateway
 docker compose --profile gateway ps
 ```
 
-网关是可选的 `gateway` profile，独立镜像和设备数据卷，默认只映射本机 `127.0.0.1:8090`。
+网关是可选的 `gateway` profile，独立镜像和设备数据卷，默认只映射本机 `127.0.0.1:8092`。
 Compose 从仓库根目录读取 `.env`，不会自动读取 `trading-gateway/.env`。
-容器内其他服务可使用 `http://trading-gateway:8090`。跨主机调用时通过受控网络及 TLS 反向代理提供连接；不直接公开明文 HTTP 交易端口。
+容器内其他服务可使用 `http://trading-gateway:8092`。跨主机调用时通过受控网络及 TLS 反向代理提供连接；不直接公开明文 HTTP 交易端口。
 
 ## HTTP 接口
 
@@ -106,7 +106,7 @@ import uuid
 from market_trading_bot.trading.TradingGatewayClient import TradingGatewayClient
 
 client = TradingGatewayClient(
-    os.environ.get("TRADING_GATEWAY_URL", "http://127.0.0.1:8090"),
+    os.environ.get("TRADING_GATEWAY_URL", "http://127.0.0.1:8092"),
     os.environ["TRADING_GATEWAY_TOKEN"],
 )
 status = client.login(os.environ["GUOJIN_ACCOUNT"], os.environ["GUOJIN_PASSWORD"])
