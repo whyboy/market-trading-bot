@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <path
+    d="M7.5 11.2V9.5Q7.5 8 9 8Q10.2 8 10.5 9V8.4Q10.5 6.9 12 6.9Q13.5 6.9 13.5 8.4V9Q13.8 8 15 8Q16.5 8 16.5 9.5V10.2Q16.8 9.3 17.8 9.3Q19.1 9.3 19.1 10.7V14.9Q19.1 17.5 16.8 19.5L16.6 21H9.2L8.9 19.5Q7.4 18.3 7 16.6L6.5 14.8Q6.1 13 7.5 11.2Z"
+    fill="#fff"
+    stroke="#000"
+    stroke-width="0.7"
+    transform="translate(12 12) scale(0.8) translate(-12 -12)"
+    vector-effect="non-scaling-stroke"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M10.5 9v1.2M13.5 9v1.2M16.5 10.2v1"
+    fill="none"
+    stroke="#000"
+    stroke-width="0.7"
+    transform="translate(12 12) scale(0.8) translate(-12 -12)"
+    vector-effect="non-scaling-stroke"
+    stroke-linecap="round"
+  />
+</svg>

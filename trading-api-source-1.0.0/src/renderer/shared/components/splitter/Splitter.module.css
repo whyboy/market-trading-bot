@@ -1,0 +1,53 @@
+/* 原生分隔条仍为 4px；透明区域两侧各扩 4px，总命中范围 12px。 */
+.splitters {
+  --splitter-hit-extension: 4px;
+}
+
+@media (pointer: coarse) {
+  .splitters {
+    --splitter-hit-extension: 10px;
+  }
+}
+
+.splitters
+  :global(.dv-split-view-container):not(:global(.dv-splitview-disabled))
+  > :global(.dv-sash-container)
+  > :global(.dv-sash):not(:global(.dv-disabled))::before {
+  content: "";
+  position: absolute;
+  background: transparent;
+  cursor: inherit;
+}
+
+.splitters
+  :global(.dv-horizontal):not(:global(.dv-splitview-disabled))
+  > :global(.dv-sash-container)
+  > :global(.dv-sash):not(:global(.dv-disabled)) {
+  cursor: var(--cursor-col-resize);
+}
+
+.splitters
+  :global(.dv-horizontal):not(:global(.dv-splitview-disabled))
+  > :global(.dv-sash-container)
+  > :global(.dv-sash):not(:global(.dv-disabled))::before {
+  inset: 0 calc(-1 * var(--splitter-hit-extension));
+}
+
+.splitters
+  :global(.dv-vertical):not(:global(.dv-splitview-disabled))
+  > :global(.dv-sash-container)
+  > :global(.dv-sash):not(:global(.dv-disabled)) {
+  cursor: var(--cursor-row-resize);
+}
+
+.splitters
+  :global(.dv-vertical):not(:global(.dv-splitview-disabled))
+  > :global(.dv-sash-container)
+  > :global(.dv-sash):not(:global(.dv-disabled))::before {
+  inset: calc(-1 * var(--splitter-hit-extension)) 0;
+}
+
+:global(html[data-splitter-dragging]),
+:global(html[data-splitter-dragging] *) {
+  cursor: var(--active-splitter-cursor) !important;
+}

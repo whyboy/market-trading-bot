@@ -1,0 +1,130 @@
+/* ==========================================================================
+   公共滑动条组件规范 (SettingsSlider.module.css)
+   严格遵守 docs/组件设计规范.md
+   高度 4px，全圆角 2px，滑块 12px，悬停 x1.2，按下 x1.44，过渡 120ms ease-out
+   ========================================================================== */
+
+.slider-root {
+  display: flex;
+  align-items: center;
+  flex: 1;
+}
+
+.slider-root,
+.slider-thumb {
+  --slider-thumb-size: calc(12px * var(--slider-scale, 1)); /* 原生单滑块与双端按钮共用尺寸 */
+  --slider-thumb-halo: var(
+    --settings-slider-halo,
+    color-mix(in srgb, var(--text-emphasis) 20%, transparent)
+  ); /* 共用光圈颜色 */
+}
+
+.slider-input,
+.slider-rail {
+  flex: 1;
+  -webkit-appearance: none;
+  appearance: none;
+  height: calc(4px * var(--slider-scale, 1));
+  border-radius: calc(2px * var(--slider-scale, 1));
+  outline: none;
+  background: linear-gradient(
+    to right,
+    var(--settings-slider-track, var(--line-strong)) 0%,
+    var(--settings-slider-track, var(--line-strong)) var(--progress-start, 0%),
+    var(--settings-slider-passed, var(--text-emphasis)) var(--progress-start, 0%),
+    var(--settings-slider-passed, var(--text-emphasis)) var(--progress-end, var(--progress, 50%)),
+    var(--settings-slider-track, var(--line-strong)) var(--progress-end, var(--progress, 50%)),
+    var(--settings-slider-track, var(--line-strong)) 100%
+  );
+  cursor: pointer;
+  transition: opacity 120ms ease-out;
+}
+
+/* 双端区间使用按钮滑块，外观直接复用原生滑块的尺寸、颜色和光圈。 */
+.slider-thumb {
+  width: var(--slider-thumb-size);
+  height: var(--slider-thumb-size);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--settings-slider-thumb, var(--text-emphasis));
+  box-shadow: 0 0 0 calc(3px * var(--slider-scale, 1)) var(--slider-thumb-halo);
+  cursor: pointer;
+  scale: 1;
+  transition:
+    scale 120ms ease-out,
+    box-shadow 120ms ease-out;
+}
+
+.slider-thumb:hover {
+  scale: 1.2;
+  box-shadow: 0 0 0 calc(4px * var(--slider-scale, 1)) var(--slider-thumb-halo);
+}
+
+.slider-thumb:active {
+  scale: 1.44;
+  box-shadow: 0 0 0 calc(5px * var(--slider-scale, 1)) var(--slider-thumb-halo);
+}
+
+.slider-thumb:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 calc(4px * var(--slider-scale, 1)) var(--settings-focus, var(--text-emphasis));
+}
+
+.slider-input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: var(--slider-thumb-size);
+  height: var(--slider-thumb-size);
+  border-radius: 50%;
+  background: var(--settings-slider-thumb, var(--text-emphasis));
+  border: none;
+  box-shadow: 0 0 0 calc(3px * var(--slider-scale, 1)) var(--slider-thumb-halo);
+  cursor: pointer;
+  transition:
+    transform 120ms ease-out,
+    box-shadow 120ms ease-out;
+}
+
+.slider-input::-webkit-slider-thumb:hover {
+  transform: scale(1.2);
+  box-shadow: 0 0 0 calc(4px * var(--slider-scale, 1)) var(--slider-thumb-halo);
+}
+
+.slider-input::-webkit-slider-thumb:active {
+  transform: scale(1.44);
+  box-shadow: 0 0 0 calc(5px * var(--slider-scale, 1)) var(--slider-thumb-halo);
+}
+
+.slider-input:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.slider-input:focus-visible {
+  outline: none;
+}
+
+.slider-input:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 4px var(--settings-focus, var(--text-emphasis));
+}
+
+.slider-input::-moz-range-thumb {
+  width: var(--slider-thumb-size);
+  height: var(--slider-thumb-size);
+  border-radius: 50%;
+  background: var(--settings-slider-thumb, var(--text-emphasis));
+  border: none;
+  box-shadow: 0 0 0 calc(3px * var(--slider-scale, 1)) var(--slider-thumb-halo);
+  cursor: pointer;
+  transition:
+    transform 120ms ease-out,
+    box-shadow 120ms ease-out;
+}
+
+.slider-input::-moz-range-thumb:hover {
+  transform: scale(1.2);
+}
+
+.slider-input::-moz-range-thumb:active {
+  transform: scale(1.44);
+}

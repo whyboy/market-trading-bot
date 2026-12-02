@@ -1,0 +1,31 @@
+appId: com.trading.api.desktop
+productName: TradingAPI
+directories:
+  output: release
+files:
+  - out/main/**/*
+  - out/preload/**/*
+  - out/renderer/**/*
+  - package.json
+asar: true
+extraResources:
+  - from: resources/licenses
+    to: licenses
+  - from: resources/yjb
+    to: yjb
+win:
+  target:
+    - target: portable
+      arch: [x64]
+  artifactName: TradingAPI-${version}-win-${arch}.${ext}
+portable:
+  requestExecutionLevel: user
+linux:
+  category: Finance
+  target:
+    - target: AppImage
+      arch: [x64]
+    - target: tar.gz
+      arch: [x64]
+  artifactName: TradingAPI-${version}-linux-${arch}.${ext}
+npmRebuild: false

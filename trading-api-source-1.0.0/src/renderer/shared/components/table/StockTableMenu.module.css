@@ -1,0 +1,28 @@
+.menu {
+  composes: surface from "../../styles/Menu.module.css";
+  position: fixed;
+  z-index: 2000;
+  overflow: visible;
+  min-width: 144px;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+}
+
+.item {
+  composes: item from "../../styles/Menu.module.css";
+  white-space: nowrap;
+}
+
+.submenu {
+  composes: surface from "../../styles/Menu.module.css";
+  position: fixed;
+  z-index: 2001;
+  overflow: visible;
+  min-width: 144px;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+}
+
+.chevron {
+  margin-left: auto;
+}
