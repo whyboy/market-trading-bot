@@ -1,10 +1,54 @@
 # market-trading-bot
 
-ETF 动量轮动程序，启动后按配置的时间定时模拟调仓，并提供网页运行监控。模拟账户使用 SQLite 原子记账，可恢复、可防止同日重复成交，并导出账户交易汇总 CSV。
+ETF 动量轮动程序，支持定时模拟调仓，以及独立的券商登录、持仓查看和买卖页面。模拟账户使用 SQLite 原子记账，并导出账户交易汇总 CSV。
 
 交易流程使用 MarketProvider 获取行情：日线优先 BaoStock，失败时使用腾讯；盘中报价优先腾讯，失败时使用新浪。收盘估值使用不复权价格。
 
 当前实现 `etf_rotation` 策略和 `pap` 模拟模式，支持定时调仓、估值和推送。
+
+## 服务与部署
+
+**前端当前只请求 Node.js，不请求 Python。三个服务都使用 Docker；对外的 8080 入口由宿主机 Nginx 提供。**
+
+| Docker 服务 | 职责 | 默认宿主机端口 |
+|---|---|---|
+| `trading-web` | 前端页面及交易请求转发 | `127.0.0.1:8082` |
+| `trading-gateway` | Node.js HTTP 接口：券商登录、资金持仓、买卖 | `127.0.0.1:8090` |
+| `trading` | Python 模拟策略、定时任务及只读 API，独立运行 | `127.0.0.1:8081` |
+
+```text
+浏览器 → 宿主机 Nginx :8080 → 前端容器 :8082
+                              ├─ 页面：直接返回
+                              └─ /browser/* → Node.js 容器 :8090 → 券商
+
+Python 容器 :8081：独立运行模拟策略，当前交易页面不调用它
+```
+
+### 启动
+
+1. 在项目根目录私密 `.env` 中配置：
+
+   ```dotenv
+   TRADING_GATEWAY_TOKEN=替换为至少32字符的随机密钥
+   TRADING_BROWSER_ORIGIN=http://172.174.114.133:8080
+   TRADING_GATEWAY_ALLOW_WRITES=false
+   ```
+
+   Origin 必须与浏览器访问地址一致；Token 仅供服务间调用，不进入前端。默认只允许查询，设为 `true` 并更新容器后才允许真实买卖。
+
+2. 启动全部三个容器：
+
+   ```bash
+   docker compose --profile gateway up -d --build
+   ```
+
+   仅需券商交易页面时，在命令末尾加 `trading-gateway trading-web` 即可，无需启动 Python。
+
+3. 宿主机 Nginx 使用 [deploy/nginx.conf](deploy/nginx.conf) 将 8080 转发到 8082，备份旧配置、通过 `nginx -t` 后 reload；服务器放行 TCP 8080，然后访问 **http://172.174.114.133:8080/login**。
+
+登录填写**券商账号和交易密码**。HttpOnly Cookie 会话支持页面刷新，8 小时过期；退出或 Node.js 重启后需重新登录。一个网关实例只支持一个活动账户。当前使用 HTTP，密码和 Cookie 在网络中未加密。
+
+查询运行状态与日志：`docker compose --profile gateway ps`、`docker compose --profile gateway logs --tail=100`。网关接口、会话限制与本地运行详见 [交易网关文档](trading-gateway/README.md)。
 
 ## 策略简介
 
@@ -26,7 +70,8 @@ ETF 动量轮动程序，启动后按配置的时间定时模拟调仓，并提�
 
 ```text
 market-trading-bot/
-├── frontend/                              # 前端，开发端口8080
+├── frontend/                              # 券商交易前端，开发端口8080
+├── trading-gateway/                       # Node.js 券商 HTTP 网关，端口8090
 ├── backend/
 │   ├── main.py                            # 后端启动入口，默认端口8081
 │   ├── requirements.txt
@@ -283,7 +328,7 @@ backend/.venv/bin/python backend/main.py
 - 任务每天周期运行；不补执行错过的交易。重启后会补做已到时间的估值和日报。
 - `enable` 默认为 `true`，设为 `false` 不安排该策略。到点为每个启用的策略账户创建独立 `TradingTask` 线程，完成后退出。
 - 一个策略＋一个账户对应一个 Task；账户间独立执行，同一账户不重叠。调度器为每个 Task 构建独立策略、行情、模拟执行器及 Repository 对象，Task 不读取配置、不构建业务依赖。
-- 任务状态保存在内存中，页面显示当日计划执行时间、最近执行结果和交易日判断状态；服务重启后任务状态重置。配置修改后重启生效。
+- 任务状态保存在内存中，可通过 Python API 查询当日计划执行时间、最近执行结果和交易日判断状态；服务重启后任务状态重置。配置修改后重启生效。
 
 交易执行依赖关系：
 
@@ -297,61 +342,27 @@ TaskScheduler → TradingTask（绑定策略＋账户）
 每日估值和日报通过 DailyResultsService 访问每日结果。
 
 Repository 不依赖执行器。Task 在账户事务内读取最新快照、检查当日结果、调用执行器并保存；任一步失败整体回滚，保证并发防重复与资金一致性。
-网页选择账户后读取对应任务状态；未指定账户查询时汇总整个策略，任一运行账户超时都会显示异常。
+Python 状态接口支持按账户查询；未指定账户时汇总整个策略，任一运行账户超时都会返回异常状态。
 
-## 网页运行监控
+## Python 模拟策略服务
 
-Vue 3 前端 + FastAPI 后端，支持运行状态、策略与账户概览、按日期查看和刷新日志。
-账户展示最近调仓估值，非实时估值；收盘日报暂未实现。
+FastAPI 提供模拟账户、运行状态和策略日志查询；与上方券商交易页面独立。账户接口返回最近一次调仓快照，非实时估值。
 
-### 端口与启动
+### Python 模拟策略独立运行
 
-以下命令从项目根目录执行，需要 Python 3.12+、Node.js 20.19+ 或 22.12+。
-
-首次安装：
+需要 Python 3.12+，从项目根目录执行：
 
 ```bash
 backend/.venv/bin/python -m pip install -r backend/requirements.txt
-npm ci --prefix frontend
-```
-
-开发时分别在两个终端启动：
-
-```bash
-# 后端：8081，自动注册每日任务
 backend/.venv/bin/python backend/main.py
-
-# 前端：8080，浏览器打开 http://127.0.0.1:8080
-npm run dev --prefix frontend -- --port 8080 --strictPort
 ```
 
-前端将 `/api` 请求代理到后端 `8081`。调度服务每 5 秒更新自身心跳；执行期间页面显示任务线程的心跳，任务结束后显示等待下次执行。任务线程在策略执行前后更新心跳，不另外创建心跳线程。
-待命超过 20 秒未更新心跳判定失联；交易执行超时由 `runtime.trade_timeout_seconds` 配置，默认 300 秒。
-超时只标记异常，不会强制中断或重试交易。
-后端仅启动一个实例；启动后按上述定时规则自动调仓。服务正常关闭时等待正在执行的交易结束，不再启动新任务。
+Python 默认监听 `127.0.0.1:8081`，自动注册每日模拟任务。Docker 部署见上方“服务与部署”；券商交易页面不使用 Python 提供页面或转发交易请求。
 
-部署时执行 `npm run build --prefix frontend`，只需启动一个后端服务，
-通过 `http://127.0.0.1:8081` 同时访问页面与 API，无需启动前端开发服务。
-
-### Docker 部署（Azure VM）
-
-在项目根目录执行，首次部署和更新使用同一命令：
-
-```bash
-docker compose up -d --build
-docker compose ps
-curl -f http://127.0.0.1:8081/api/strategies
-```
-
-镜像自动构建前端，由单个 Python 服务提供页面、API 和定时模拟交易，默认监听本机 `127.0.0.1:8081`。
-使用 `deploy/nginx.conf` 配置 Nginx 转发 `8080 → 8081`；安装前备份现有站点，执行 `nginx -t` 通过后 reload。
-Azure 网络安全组放行 TCP `8080` 后，访问 `http://<服务器公网IP>:8080`。
-
-- 配置：修改 `backend/dev/market_trading_bot/config` 后，执行 `docker compose restart trading` 生效。
-- 数据：账本和日志保存在命名卷，重建或停止容器均保留；`docker compose down -v` 会删除数据。已有本地账本需停服后手动迁移。
-- 运维：容器以非 root 用户运行，自动重启并轮转容器日志；只运行一个实例。
-- 排查：`docker compose logs --tail=100 -f trading` 查看日志，`/api/runtime` 查看调度与交易状态；容器健康检查仅验证 API 响应。
-- 停止：执行 `docker compose down`。停止或更新时最多等待 2 分钟，超时会强制结束进程，宜在无交易任务运行时操作。
+- 修改策略配置后执行 `docker compose restart trading`。
+- 账本和日志保存在命名卷；`docker compose down -v` 会删除数据。
+- `/api/runtime` 查询调度状态，`docker compose logs --tail=100 -f trading` 查看日志。
+- 只运行一个策略服务实例；停止时最多等待 2 分钟让在途任务结束。
 
 ### 微信报告（PushPlus）
 
@@ -389,7 +400,7 @@ Azure 网络安全组放行 TCP `8080` 后，访问 `http://<服务器公网IP>:
 | `/api/strategies/{strategy_id}/logs` | 日志日期列表，按日期倒序 |
 | `/api/strategies/{strategy_id}/logs/{date}?offset=0` | 指定日期日志，返回内容及下一页偏移量 |
 
-日志日期格式为 `YYYY-MM-DD`；日志按策略归档。页面为只读，交易结果通过账户与日志查看。
+日志日期格式为 `YYYY-MM-DD`；日志按策略归档。这些是 Python 模拟策略的只读接口，当前券商交易页面不调用它们。
 
 ## 验证
 
@@ -401,39 +412,4 @@ npm run build --prefix frontend
 
 ## 国金证券交易网关
 
-`trading-gateway/` 提供无界面的 Node.js 交易服务，替代原导入的 Electron / React 桌面源码。
-Python 可通过 `TradingGatewayClient` 调用登录、资金持仓、委托和成交查询，以及显式启用后的交易接口。
-网关使用独立的 Docker Compose `gateway` profile，现有模拟策略尚未自动接入实盘交易。
-部署、接口和 Python 示例见 [交易网关文档](trading-gateway/README.md)。
-
-### 券商交易页面（8080）
-
-`/login` 输入国金证券账号和交易密码，登录后查看券商资金、持仓并提交限价买卖委托。页面不再显示 Python 模拟账本。请求链路为：
-
-```text
-浏览器 → 8080 Nginx → trading-web 静态站点 / Node.js 网关 → 券商
-```
-
-页面和交易请求都不经过 Python。Python 模拟策略和原有 API 保持独立，本次没有更改其认证逻辑。
-
-在根目录私密 `.env` 中设置：
-
-```dotenv
-TRADING_GATEWAY_TOKEN=至少32字符的随机密钥仅供服务间调用
-TRADING_BROWSER_ORIGIN=http://172.174.114.133:8080
-TRADING_GATEWAY_ALLOW_WRITES=false
-```
-
-`TRADING_BROWSER_ORIGIN` 必须与浏览器地址栏的协议、主机和端口一致。Token 不进入前端，浏览器只使用券商登录后签发的 HttpOnly、SameSite=Strict Cookie，8 小时过期；刷新页面保留登录，退出或网关重启后需要重新登录。会话仅存在 Node.js 内存，不引入数据库、Redis 或 JWT。当前一个网关实例支持一个活动券商账户；原浏览器可重新登录并更换会话。其他浏览器需先在原浏览器退出或等待会话到期，避免匿名登录尝试断开当前账户。
-
-```bash
-docker compose --profile gateway up -d --build trading-gateway trading-web
-```
-
-`trading-web` 默认绑定本机 `127.0.0.1:8082`，网关绑定本机 `127.0.0.1:8090`；宿主机 Nginx 使用 `deploy/nginx.conf` 在 8080 转发至 8082。备份现有配置，执行 `nginx -t` 通过后 reload，再访问 `http://172.174.114.133:8080/login`。不再把公网 8080 转发至 Python 8081。仅启动 `trading` 服务不会提供完整的券商页面请求链路。
-
-本地开发：设置 `TRADING_BROWSER_ORIGIN=http://127.0.0.1:8080` 启动 Node.js 网关，再执行 `npm run dev --prefix frontend`；Vite 将 `/browser/` 代理到 8090，无需启动 Python。
-
-交易默认禁用，需将 `TRADING_GATEWAY_ALLOW_WRITES=true` 并重建服务才可提交真实委托。页面先查询证券股东账户和可买卖数量，再要求用户确认证券、方向、限价与数量。受理不代表成交；页面提供当日委托查询。请求超时或断连时不自动重试，并在当前标签页保存未确认请求编号，刷新后仍阻止新委托，须先核对结果。
-
-按当前需求使用 HTTP，账号密码和 Cookie 在网络中未加密；改用 HTTPS 后，配置对应的 HTTPS origin，网关会自动为 Cookie 添加 Secure 属性。
+`trading-gateway/` 是独立 Node.js HTTP 服务，保留券商交易核心，移除原 Electron / React 桌面层。网页直接接入该服务；Python 也可通过 `TradingGatewayClient` 单独调用，但当前模拟策略未接入实盘。接口与开发说明见 [交易网关文档](trading-gateway/README.md)。
