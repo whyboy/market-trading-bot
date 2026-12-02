@@ -7,10 +7,6 @@ services:
     restart: unless-stopped
     ports:
       - "${TRADING_BIND_ADDRESS:-127.0.0.1}:${TRADING_PORT:-8081}:8081"
-    environment:
-      TRADING_ADMIN_USER: ${TRADING_ADMIN_USER:-}
-      TRADING_ADMIN_PASSWORD: ${TRADING_ADMIN_PASSWORD:-}
-      TRADING_SESSION_SECRET: ${TRADING_SESSION_SECRET:-}
     volumes:
       - trading-data:/app/backend/dev/data
       - trading-logs:/app/backend/dev/logs
@@ -30,6 +26,7 @@ services:
     environment:
       TRADING_GATEWAY_HOST: 0.0.0.0
       TRADING_GATEWAY_TOKEN: ${TRADING_GATEWAY_TOKEN:-}
+      TRADING_BROWSER_ORIGIN: ${TRADING_BROWSER_ORIGIN:-http://172.174.114.133:8080}
       TRADING_GATEWAY_ALLOW_WRITES: ${TRADING_GATEWAY_ALLOW_WRITES:-false}
     ports:
       - "${TRADING_GATEWAY_BIND_ADDRESS:-127.0.0.1}:${TRADING_GATEWAY_PORT:-8090}:8090"
@@ -41,6 +38,17 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+  trading-web:
+    profiles: [gateway]
+    build:
+      context: .
+      dockerfile: deploy/frontend.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - trading-gateway
+    ports:
+      - "${TRADING_WEB_BIND_ADDRESS:-127.0.0.1}:${TRADING_WEB_PORT:-8082}:8080"
 
 volumes:
   trading-data:

@@ -1,14 +1,12 @@
 """只读监控 API 与构建后的前端页面。"""
 import json
-import os
 import re
 from asyncio import to_thread
 from contextlib import asynccontextmanager
 from datetime import date, datetime
-from fastapi import FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from market_trading_bot.Authentication import Authentication
 from market_trading_bot.market.MarketProvider import SHANGHAI
 from market_trading_bot.service.AccountService import AccountService
 from market_trading_bot.service.BenchmarkService import BenchmarkService
@@ -34,55 +32,6 @@ async def lifespan(application: FastAPI):
 
 
 app = FastAPI(title='交易程序监控', docs_url=None, redoc_url=None, lifespan=lifespan)
-
-
-authentication = Authentication()
-
-
-@app.middleware('http')
-async def authenticate(request: Request, call_next):
-    path = request.url.path
-    if path.startswith('/api/') and path not in {'/api/auth/login', '/api/auth/session', '/api/health'}:
-        if not authentication.valid(request.cookies.get(authentication.cookie_name)):
-            return JSONResponse({'detail': '请先登录'}, status_code=401, headers={'Cache-Control': 'no-store'})
-    response = await call_next(request)
-    if path.startswith('/api/'):
-        response.headers['Cache-Control'] = 'no-store'
-    return response
-
-
-@app.get('/api/health')
-def health():
-    return {'status': 'ok'}
-
-
-@app.get('/api/auth/session')
-def session(request: Request):
-    return {'authenticated': authentication.valid(request.cookies.get(authentication.cookie_name)),
-            'configured': authentication.configured()}
-
-
-@app.post('/api/auth/login')
-async def login(request: Request, response: Response):
-    if not authentication.configured():
-        raise HTTPException(503, '请先配置管理员环境变量 TRADING_ADMIN_USER 和 TRADING_ADMIN_PASSWORD')
-    try:
-        payload = await request.json()
-    except ValueError:
-        raise HTTPException(400, '登录信息格式错误')
-    if not isinstance(payload, dict) or not all(isinstance(payload.get(key), str) for key in ('username', 'password')):
-        raise HTTPException(400, '请输入用户名和密码')
-    if not authentication.login(payload['username'], payload['password']):
-        raise HTTPException(401, '用户名或密码错误')
-    response.set_cookie(authentication.cookie_name, authentication.issue(), max_age=authentication.lifetime,
-                        httponly=True, samesite='strict', secure=request.url.scheme == 'https')
-    return {'authenticated': True}
-
-
-@app.post('/api/auth/logout')
-def logout(response: Response):
-    response.delete_cookie(authentication.cookie_name)
-    return {'authenticated': False}
 
 
 @app.get('/api/runtime')
@@ -205,7 +154,6 @@ if (DIST / 'assets').exists():
 
 
 @app.get('/')
-@app.get('/login')
 def index():
     if not (DIST / 'index.html').exists():
         raise HTTPException(503, '请在项目根目录构建前端：npm ci --prefix frontend && npm run build --prefix frontend')

@@ -406,22 +406,34 @@ Python 可通过 `TradingGatewayClient` 调用登录、资金持仓、委托和�
 网关使用独立的 Docker Compose `gateway` profile，现有模拟策略尚未自动接入实盘交易。
 部署、接口和 Python 示例见 [交易网关文档](trading-gateway/README.md)。
 
-### 监控室登录
+### 券商交易页面（8080）
 
-前端与 API 复用现有 8080 入口，无需新增端口。登录地址为 `/login`（例如 `http://172.174.114.133:8080/login`），登录后进入资产、持仓与买卖页面。手动下单服务尚未接入，买卖表单目前不可提交；现有后端监控接口仍保留。
+`/login` 输入国金证券账号和交易密码，登录后查看券商资金、持仓并提交限价买卖委托。页面不再显示 Python 模拟账本。请求链路为：
 
-仓库同时提供 Python/FastAPI 模拟策略服务和独立 Node.js 交易网关。当前页面通过同源 `/api` 请求 Python 账户接口，尚未对接 Node.js 网关的券商登录、持仓和买卖接口。页面登录为管理员登录，不是券商账户登录。后续可通过同源代理接入网关。
-
-在项目根目录 `.env` 中配置以下变量（本地直接运行 Python 时，也需将这些变量导出到后端进程环境）：
-
-```dotenv
-TRADING_ADMIN_USER=admin
-TRADING_ADMIN_PASSWORD=替换为自己的强密码
-TRADING_SESSION_SECRET=替换为随机长字符串
+```text
+浏览器 → 8080 Nginx → trading-web 静态站点 / Node.js 网关 → 券商
 ```
 
-`TRADING_SESSION_SECRET` 可用 `python -c "import secrets; print(secrets.token_hex(32))"` 生成。不配置时使用进程内随机密钥，重启后已有会话失效；多进程部署请设置一致的密钥。没有配置用户名或密码时禁止登录及访问监控数据。
+页面和交易请求都不经过 Python。Python 模拟策略和原有 API 保持独立，本次没有更改其认证逻辑。
 
-修改后运行 `docker compose up -d --build`，继续通过 `http://<服务器地址>:8080` 访问。现有 Nginx 8080 转发配置无需修改。开发模式继续使用 Vite 8080 代理后端 8081。
+在根目录私密 `.env` 中设置：
 
-会话通过 HttpOnly、SameSite=Strict Cookie 保存，有效期 8 小时，支持退出登录；HTTPS 访问时启用 Secure Cookie。公网部署建议在入口配置 HTTPS。`/api/health` 为无需登录的存活检查，监控接口需要先通过 `/api/auth/login` 建立会话。
+```dotenv
+TRADING_GATEWAY_TOKEN=至少32字符的随机密钥仅供服务间调用
+TRADING_BROWSER_ORIGIN=http://172.174.114.133:8080
+TRADING_GATEWAY_ALLOW_WRITES=false
+```
+
+`TRADING_BROWSER_ORIGIN` 必须与浏览器地址栏的协议、主机和端口一致。Token 不进入前端，浏览器只使用券商登录后签发的 HttpOnly、SameSite=Strict Cookie，8 小时过期；刷新页面保留登录，退出或网关重启后需要重新登录。会话仅存在 Node.js 内存，不引入数据库、Redis 或 JWT。当前一个网关实例支持一个活动券商账户；原浏览器可重新登录并更换会话。其他浏览器需先在原浏览器退出或等待会话到期，避免匿名登录尝试断开当前账户。
+
+```bash
+docker compose --profile gateway up -d --build trading-gateway trading-web
+```
+
+`trading-web` 默认绑定本机 `127.0.0.1:8082`，网关绑定本机 `127.0.0.1:8090`；宿主机 Nginx 使用 `deploy/nginx.conf` 在 8080 转发至 8082。备份现有配置，执行 `nginx -t` 通过后 reload，再访问 `http://172.174.114.133:8080/login`。不再把公网 8080 转发至 Python 8081。仅启动 `trading` 服务不会提供完整的券商页面请求链路。
+
+本地开发：设置 `TRADING_BROWSER_ORIGIN=http://127.0.0.1:8080` 启动 Node.js 网关，再执行 `npm run dev --prefix frontend`；Vite 将 `/browser/` 代理到 8090，无需启动 Python。
+
+交易默认禁用，需将 `TRADING_GATEWAY_ALLOW_WRITES=true` 并重建服务才可提交真实委托。页面先查询证券股东账户和可买卖数量，再要求用户确认证券、方向、限价与数量。受理不代表成交；页面提供当日委托查询。请求超时或断连时不自动重试，并在当前标签页保存未确认请求编号，刷新后仍阻止新委托，须先核对结果。
+
+按当前需求使用 HTTP，账号密码和 Cookie 在网络中未加密；改用 HTTPS 后，配置对应的 HTTPS origin，网关会自动为 Cookie 添加 Secure 属性。

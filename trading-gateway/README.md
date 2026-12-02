@@ -2,7 +2,7 @@
 
 无界面的 Node.js / TypeScript 服务，复用国金证券 TCP/TLS 交易核心，通过 HTTP JSON 接口供 Python 调用。
 原 `trading-api-source-1.0.0/` 已重命名为 `trading-gateway/`，Electron、React、桌面 IPC、桌面打包和 UI 专用模块均已移除。
-现有 Vue 监控网站和 Python 模拟策略继续独立运行；本次没有把模拟执行器改为实盘执行器。
+Vue 交易页面通过同源代理直连 Node.js，Python 模拟策略继续独立运行；模拟执行器不参与网页实盘委托。
 
 ## 架构
 
@@ -134,3 +134,16 @@ finally:
 - Token 有权访问该实例的完整账户接口；当前不是多用户权限系统。
 
 测试使用内存券商，不会登录真实账户或提交真实交易。
+
+## 浏览器会话
+
+设置 `TRADING_BROWSER_ORIGIN` 为页面的完整 origin，例如 `http://172.174.114.133:8080`。未配置时浏览器接口关闭。现有 `/v1/*` 接口仍只接受 Bearer Token，浏览器使用独立 `/browser/v1/*` 路径：
+
+- `POST /browser/v1/login`：同样传 `credentials`，不需要共享 Token。券商登录成功后签发随机令牌 Cookie。
+- `GET /browser/v1/status`：检查 Cookie、过期时间及其绑定的券商 sessionId，并返回 `allowWrites`。不允许借用其他调用方的现成会话。
+- 查询和下单：在前述接口路径增加 `/browser` 前缀，支持 `funds`、`positions`、`orderAccounts`、`capacity`、`orders`、`submitOrder` 和 `logout`。
+- 所有浏览器 POST（含登录）必须提供与配置完全一致的 Origin 和 JSON 请求体，跨站请求被拒绝。登录每实例每分钟最多 10 次尝试。
+- Cookie 为 HttpOnly、SameSite=Strict、Path=/browser/，固定 8 小时有效。退出时同时清 Cookie 和券商会话；服务重启、券商 sessionId 改变后 Cookie 失效。HTTPS origin 自动启用 Secure。
+- 一个实例只有一个浏览器会话。持有效 Cookie 的浏览器可重新登录并替换旧 Cookie；其他浏览器在已有活动账户时会收到 ACCOUNT_IN_USE，不能通过错误密码尝试断开当前账户。需原浏览器退出或等会话到期。原有 Bearer 调用成功登录或退出也会清除浏览器会话。会话到期后的下一次浏览器请求会在所有在途操作结束后退出其所属券商账户，不取消在途委托，也不退出其他服务间调用方的账户。
+
+共享 Token 不进入前端。浏览器刷新使用 Cookie 恢复登录；前端只把未确定委托的请求编号保存在 sessionStorage，不保存账号密码或访问令牌。HTTP 传输不加密，公网实际使用需理解这一限制。部署见根目录 README 和 `deploy/frontend.Dockerfile`。

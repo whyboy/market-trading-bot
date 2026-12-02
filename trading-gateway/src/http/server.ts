@@ -1,4 +1,4 @@
-import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { z } from "zod";
 import { HttpFailure } from "./HttpFailure";
@@ -51,6 +51,8 @@ export function createGateway(options: {
   api?: TradingApi;
   allowWrites?: boolean;
   requestTimeoutMs?: number;
+  browserOrigin?: string;
+  browserSessionMs?: number;
 }) {
   if (options.token.length < 32) throw new Error("TRADING_GATEWAY_TOKEN must contain at least 32 characters");
   const tokenHash = digest(`Bearer ${options.token}`);
@@ -59,6 +61,17 @@ export function createGateway(options: {
   const pending = new Set<Promise<unknown>>();
   let changingSession = false;
   let closing = false;
+  const browserOrigin = options.browserOrigin ? new URL(options.browserOrigin).origin : undefined;
+  const cookieName = "trading_browser";
+  let browserSession: { hash: Buffer; sessionId: string; expires: number } | undefined;
+  let loginWindow = 0, loginAttempts = 0;
+  const cookie = (value: string, seconds: number) =>
+    `${cookieName}=${value}; Path=/browser/; HttpOnly; SameSite=Strict; Max-Age=${seconds}${browserOrigin?.startsWith("https:") ? "; Secure" : ""}`;
+  const validBrowserToken = (request: IncomingMessage) => {
+    const value = request.headers.cookie?.split(";").map(part => part.trim()).find(part => part.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
+    return Boolean(value && browserSession && browserSession.expires > Date.now()
+      && timingSafeEqual(digest(value), browserSession.hash));
+  };
 
   const respond = (response: ServerResponse, status: number, body: unknown) => {
     if (response.destroyed || response.writableEnded) return;
@@ -68,6 +81,9 @@ export function createGateway(options: {
     });
     response.end(JSON.stringify(body));
   };
+
+  const validBrowser = (request: IncomingMessage) => validBrowserToken(request)
+    && api.status().phase === "ready" && api.status().sessionId === browserSession?.sessionId;
 
   const server = createServer(async (request, response) => {
     const requestId = randomUUID();
@@ -79,21 +95,48 @@ export function createGateway(options: {
     const disconnected = () => { if (!mutating && !response.writableEnded) controller?.abort(); };
     response.once("close", disconnected);
     try {
-      const path = request.url ?? "";
+      let path = request.url ?? "";
+      const browser = path.startsWith("/browser/");
+      if (browser) {
+        if (!browserOrigin) throw new HttpFailure(404, "NOT_FOUND");
+        // Require the configured public origin on every browser POST, including login.
+        if (request.method !== "GET" && request.headers.origin !== browserOrigin)
+          throw new HttpFailure(403, "ORIGIN_REJECTED");
+        if (request.headers["sec-fetch-site"] === "cross-site") throw new HttpFailure(403, "ORIGIN_REJECTED");
+        path = path.slice("/browser".length);
+        // Expire only the account owned by this browser session, never a Bearer caller's session.
+        // Wait for in-flight operations to settle before disconnecting the broker.
+        if (browserSession && browserSession.expires <= Date.now() && !pending.size && !changingSession) {
+          api.logout();
+          browserSession = undefined;
+        }
+        if (request.method === "POST" && path === "/v1/login") {
+          // The broker core replaces its active account even on a failed login attempt.
+          // An unauthenticated visitor must not be able to disconnect an existing owner.
+          if (api.status().phase === "ready" && !validBrowserToken(request)) throw new HttpFailure(409, "ACCOUNT_IN_USE");
+          if (Date.now() - loginWindow >= 60000) { loginWindow = Date.now(); loginAttempts = 0; }
+          if (++loginAttempts > 10) throw new HttpFailure(429, "LOGIN_RATE_LIMITED");
+        } else if (!validBrowser(request)) {
+          if (!validBrowserToken(request)) response.setHeader("Set-Cookie", cookie("", 0));
+          throw new HttpFailure(401, "UNAUTHORIZED");
+        }
+      }
       if (request.method === "GET" && path === "/health") {
         respond(response, 200, { ok: true, data: { status: "ok" }, instanceId });
         return;
       }
-      if (!timingSafeEqual(digest(request.headers.authorization ?? ""), tokenHash))
+      if (!browser && !timingSafeEqual(digest(request.headers.authorization ?? ""), tokenHash))
         throw new HttpFailure(401, "UNAUTHORIZED");
       if (closing) throw new HttpFailure(503, "SHUTTING_DOWN");
       if (request.method === "GET" && path === "/v1/status") {
-        respond(response, 200, { ok: true, data: api.status(), instanceId });
+        respond(response, 200, { ok: true, data: { ...api.status(), allowWrites: Boolean(options.allowWrites) }, instanceId });
         return;
       }
+      const browserActions = new Set(["login", "logout", "funds", "positions", "orderAccounts", "capacity", "submitOrder", "orders"]);
       const action = path.startsWith("/v1/") ? path.slice(4) : "";
       if (request.method !== "POST" || !(action === "login" || action === "logout" || Object.hasOwn(brokerResultSchemas, action)))
         throw new HttpFailure(404, "NOT_FOUND");
+      if (browser && !browserActions.has(action)) throw new HttpFailure(404, "NOT_FOUND");
       mutating = writeActions.has(action);
       if (mutating && !options.allowWrites) throw new HttpFailure(403, "WRITES_DISABLED");
       const raw = await readJson(request);
@@ -146,6 +189,17 @@ export function createGateway(options: {
         }, options.requestTimeoutMs ?? 60000);
       });
       const data = await Promise.race([operation, timeout]);
+      if (sessionChange) {
+        browserSession = undefined;
+        if (browser && action === "login") {
+          const status = api.status();
+          if (status.phase !== "ready" || !status.sessionId) throw new HttpFailure(502, "LOGIN_INCOMPLETE");
+          const value = randomBytes(32).toString("hex");
+          const lifetime = options.browserSessionMs ?? 8 * 60 * 60 * 1000;
+          browserSession = { hash: digest(value), sessionId: status.sessionId, expires: Date.now() + lifetime };
+          response.setHeader("Set-Cookie", cookie(value, Math.ceil(lifetime / 1000)));
+        } else if (browser) response.setHeader("Set-Cookie", cookie("", 0));
+      }
       respond(response, 200, { ok: true, data, instanceId });
     } catch (error) {
       let status = 502;
