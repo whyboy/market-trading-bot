@@ -1,0 +1,169 @@
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.rows {
+  container: stock-filters / inline-size;
+  display: flex;
+  flex-direction: column;
+}
+.row,
+.masterSwitch {
+  align-items: center;
+  min-height: 44px;
+  padding-block: 6px;
+  font-size: var(--font-size-compact);
+}
+.row {
+  display: grid;
+  grid-template-columns: 108px 112px minmax(0, 1fr) 32px;
+  grid-template-areas: "label label conditions switch";
+  gap: 8px 10px;
+}
+.row:where(:has(> .options)) {
+  grid-template-areas: "label options conditions switch";
+}
+.row:where(:has(> .markets)) {
+  grid-template-areas: "label conditions conditions switch";
+}
+.rows[data-filters-disabled="true"] > .row,
+.rows[data-filters-disabled="true"] .hint {
+  color: var(--text-disabled);
+}
+.label {
+  grid-area: label;
+  overflow-wrap: anywhere;
+}
+.options {
+  grid-area: options;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.options .marketSelect {
+  width: 100%;
+}
+.row > :is(.conditions, .markets, .hint) {
+  grid-area: conditions;
+}
+.row > .switch {
+  grid-area: switch;
+}
+.conditions,
+.markets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: 0;
+}
+.conditions:disabled,
+.conditions:disabled .unit,
+.markets:disabled {
+  color: var(--text-disabled);
+}
+.conditions .condition,
+.markets label {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.conditions .valueInput {
+  min-width: 88px;
+}
+.conditions input.valueInput {
+  height: 30px;
+  width: 88px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: var(--text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.conditions input[type="date"] {
+  width: 128px;
+}
+.conditions input.valueInput:disabled {
+  color: var(--text-disabled);
+}
+.conditions .amountUnit {
+  width: 56px;
+  flex-shrink: 0;
+}
+.markets input {
+  margin: 0;
+  accent-color: var(--text-emphasis);
+}
+.unit,
+.hint {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.masterSwitch {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.switch {
+  width: 32px;
+  height: 18px;
+  padding: 2px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--line-strong);
+  cursor: pointer;
+}
+.switch span {
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--panel);
+  transition: transform 120ms ease;
+}
+.switch[aria-checked="true"] {
+  background: var(--text-emphasis);
+}
+.switch[aria-checked="true"]:disabled {
+  background: var(--text-disabled);
+}
+.switch[aria-checked="true"] span {
+  transform: translateX(14px);
+}
+@container stock-filters (max-width: 610px) {
+  .row,
+  .masterSwitch {
+    padding-block: 10px;
+  }
+
+  .row {
+    grid-template-columns: minmax(0, 1fr) 112px 32px;
+    grid-template-areas:
+      "label label switch"
+      "conditions conditions conditions";
+  }
+
+  .row:where(:has(> .options)) {
+    grid-template-areas:
+      "label options switch"
+      "conditions conditions conditions";
+  }
+
+  .row + .row {
+    border-top: 1px solid var(--line);
+  }
+
+  .row > .label {
+    font-weight: var(--font-weight-medium);
+  }
+}

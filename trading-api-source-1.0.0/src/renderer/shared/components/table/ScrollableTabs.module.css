@@ -1,0 +1,95 @@
+.tabList {
+  display: flex;
+  flex: 1;
+  min-width: var(--sector-control-min-width);
+  align-items: center;
+  overflow-x: auto;
+  overflow-y: hidden;
+  touch-action: pan-x;
+  user-select: none;
+}
+.tabList[data-compact] {
+  flex: none;
+  overflow: visible;
+  touch-action: auto;
+}
+.tabList[aria-orientation="horizontal"] {
+  align-self: stretch;
+}
+.tab {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: var(--sector-control-min-width);
+  align-self: stretch;
+  padding: 0 calc(8px * var(--sector-scale));
+}
+[data-navigation-toolbar] > .tabList[aria-orientation="horizontal"]:first-child > .tab:first-child {
+  min-width: auto;
+  padding-inline-start: 0;
+}
+[data-navigation-toolbar]
+  > .tabList[aria-orientation="horizontal"]:first-child
+  > .tab:first-child[aria-selected="true"]::after {
+  inset-inline-end: calc(8px * var(--sector-scale));
+}
+.tab[aria-selected="true"]::after {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline: 0;
+  margin-inline: auto;
+  inline-size: 2em;
+  block-size: calc(3px * var(--sector-scale));
+  background: var(--table-toolbar-indicator);
+  content: "";
+  pointer-events: none;
+}
+.tabList[aria-orientation="vertical"] {
+  flex-direction: column;
+  align-items: stretch;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  touch-action: pan-y;
+  gap: calc(8px * var(--sector-scale));
+}
+.tabList[aria-orientation="vertical"] > .tab {
+  height: var(--sector-control-height);
+  justify-content: flex-start;
+  text-align: left;
+}
+.tabList[aria-orientation="vertical"] > .tab[aria-selected="true"]::after {
+  inset-block: 0;
+  inset-inline-end: auto;
+  margin-block: auto;
+  inline-size: calc(3px * var(--sector-scale));
+  block-size: calc(16px * var(--sector-scale));
+}
+.tabList[aria-orientation="vertical"] > .tabList {
+  flex: none;
+  padding-left: calc(12px * var(--sector-scale));
+}
+.tab:disabled {
+  cursor: default;
+}
+.tab:focus-visible {
+  outline: none;
+}
+.tabList[data-tab-navigation="true"] > .tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px; /* 内描边避免被横向滚动容器裁剪。 */
+}
+.tabList[data-dragging="true"],
+.tabList[data-dragging="true"] > .tab {
+  cursor: var(--cursor-grabbing);
+}
+
+@media (forced-colors: active) {
+  .tab[aria-selected="true"]::after {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+}

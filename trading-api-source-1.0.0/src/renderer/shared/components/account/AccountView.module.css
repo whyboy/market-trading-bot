@@ -1,0 +1,644 @@
+.card {
+  --acct-subtle-fill: color-mix(in srgb, var(--text-emphasis) 5.5%, transparent);
+  --acct-subtle-hover: var(--hover);
+  --acct-border: color-mix(in srgb, var(--text-emphasis) 13%, transparent);
+  --acct-border-hover: color-mix(in srgb, var(--text-emphasis) 22%, transparent);
+  --acct-border-subtle: color-mix(in srgb, var(--text-emphasis) 8%, transparent);
+  --acct-tab-hover: var(--hover);
+  --acct-tab-selected: var(--selected);
+  --acct-ready-text: var(--accent-hover);
+  --acct-ready-bg: color-mix(in srgb, var(--accent) 11%, transparent);
+  --acct-warning-text: var(--warning);
+  --acct-danger-text: var(--danger);
+  --acct-danger-bg: color-mix(in srgb, var(--danger) 9%, transparent);
+
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 344px);
+  margin: 0 auto;
+  padding: 16px 0 8px;
+  box-sizing: border-box;
+  accent-color: var(--accent);
+}
+
+.main {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.header {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  margin-bottom: 22px;
+}
+
+.header[data-compact="true"] {
+  margin-bottom: 16px;
+}
+
+.headerBack {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.brandCluster {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  max-width: calc(100% - 112px);
+}
+
+.iconBox {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--acct-subtle-fill);
+  color: var(--text-emphasis);
+}
+
+.brandName {
+  margin: 0;
+  color: var(--text-emphasis);
+  font-size: 18px;
+  font-weight: var(--font-weight-medium);
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.header[data-compact="true"] .brandName {
+  color: var(--settings-muted, var(--muted));
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-medium);
+}
+
+.identityHero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  margin-bottom: 22px;
+}
+
+.accountId {
+  margin: 0 0 8px;
+  color: var(--text-emphasis);
+  font-size: 22px;
+  font-weight: var(--font-weight-bold);
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  overflow-wrap: anywhere;
+}
+
+.statusLine {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  max-width: 100%;
+  margin: 0;
+  font-size: var(--font-size-label);
+  font-weight: var(--font-weight-medium);
+  line-height: 1.4;
+  color: var(--settings-muted, var(--muted));
+}
+
+.statusLine[data-tone="ready"] {
+  color: var(--acct-ready-text);
+}
+
+.statusLine[data-tone="warning"] {
+  color: var(--acct-warning-text);
+}
+
+.statusLine[data-tone="danger"] {
+  color: var(--acct-danger-text);
+}
+
+.statusDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: currentColor;
+}
+
+.modeTabs {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 0;
+  margin-bottom: 18px;
+  border: 1px solid var(--acct-border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.modeTab {
+  height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--settings-muted, var(--muted));
+  font: inherit;
+  font-size: var(--font-size-compact);
+  font-weight: var(--font-weight-regular);
+  cursor: pointer;
+}
+
+.modeTab:hover:not([aria-pressed="true"]) {
+  background: var(--acct-tab-hover);
+  color: var(--text-emphasis);
+}
+
+.modeTab[aria-pressed="true"] {
+  background: var(--acct-tab-selected);
+  color: var(--text-emphasis);
+  font-weight: var(--font-weight-medium);
+}
+
+.fields {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.srOnly {
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
+
+.input {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  box-sizing: border-box;
+  border: 1px solid var(--acct-border);
+  border-radius: 8px;
+  background: var(--field-bg);
+  color: var(--text-emphasis);
+  font: inherit;
+  font-size: var(--font-size-compact);
+  font-variant-numeric: tabular-nums;
+  transition: border-color 140ms ease;
+}
+
+.input::placeholder {
+  color: var(--text-subtle);
+  opacity: 1;
+}
+
+.input[data-saved="true"]::placeholder {
+  color: var(--text-emphasis);
+  letter-spacing: -0.22em;
+}
+
+.input:hover {
+  border-color: var(--acct-border-hover);
+}
+
+.card .input:focus,
+.card .input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.input:disabled {
+  cursor: default;
+}
+
+.passwordWrap {
+  position: relative;
+}
+
+.passwordWrap .input {
+  padding-right: 40px;
+}
+
+/* WebView2 原生密码按钮会与右侧自定义眼睛重复。 */
+.passwordWrap .input::-ms-reveal {
+  display: none;
+}
+
+.passwordToggle {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--settings-muted, var(--muted));
+  cursor: pointer;
+}
+
+.passwordToggle:hover {
+  background: var(--acct-tab-hover);
+  color: var(--text-emphasis);
+}
+
+.codeRow {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.codeRow .input {
+  min-width: 0;
+  flex: 1;
+}
+
+.codeAction,
+.captchaAction {
+  flex-shrink: 0;
+  height: 40px;
+  border: 1px solid var(--acct-border);
+  border-radius: 8px;
+  background: var(--acct-subtle-fill);
+  color: var(--text-emphasis);
+  font: inherit;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-medium);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.codeAction {
+  padding: 0 13px;
+  width: 112px;
+  white-space: nowrap;
+}
+
+.codeAction:hover,
+.captchaAction:hover {
+  background: var(--acct-subtle-hover);
+  border-color: var(--acct-border-hover);
+}
+
+.captchaAction {
+  padding: 0;
+  overflow: hidden;
+  width: 106px;
+}
+
+.captchaAction img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.fieldHint {
+  color: var(--settings-muted, var(--muted));
+  font-size: var(--font-size-caption);
+  line-height: 1.45;
+}
+
+.preferences {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 20px;
+  padding: 2px 0;
+}
+
+.preferenceCheckbox {
+  font-size: var(--font-size-label);
+  color: var(--text);
+}
+
+.preferenceCheckbox > span:last-child {
+  font-size: var(--font-size-label);
+}
+
+.primaryBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  height: 40px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--button-contrast);
+  font: inherit;
+  font-size: var(--font-size-compact);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.primaryBtn:hover {
+  background: var(--accent-hover);
+}
+
+.secondaryBtn,
+.reconnectBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font: inherit;
+  font-size: var(--font-size-label);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.secondaryBtn {
+  border: 1px solid var(--acct-border-subtle);
+  background: var(--acct-subtle-fill);
+  color: var(--text-emphasis);
+}
+
+.secondaryBtn:hover {
+  background: var(--acct-subtle-hover);
+  border-color: var(--acct-border);
+}
+
+.reconnectBtn {
+  width: 100%;
+  margin-top: 0;
+  border: 0;
+  background: var(--accent);
+  color: var(--button-contrast);
+}
+
+.reconnectBtn:hover {
+  background: var(--accent-hover);
+}
+
+.dangerHover:hover {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 24%, transparent);
+  background: var(--acct-danger-bg);
+}
+
+.actionsGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.metaList + .actionsGrid,
+.identityHero + .actionsGrid,
+.alert + .actionsGrid {
+  margin-top: 0;
+}
+
+.actionsGrid:has(> :only-child) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.textBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--settings-muted, var(--muted));
+  font: inherit;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+}
+
+.textBtn:hover {
+  color: var(--text-emphasis);
+  background: var(--acct-tab-hover);
+}
+
+.fullWidthLink {
+  width: 100%;
+  margin-top: 10px;
+  min-height: 30px;
+}
+
+.fullWidthAction {
+  width: 100%;
+  margin-top: 12px;
+}
+
+.card button:disabled {
+  cursor: default;
+}
+
+.card button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.metaList {
+  display: flex;
+  flex-direction: column;
+  margin: 0 0 18px;
+  border-top: 1px solid var(--acct-border-subtle);
+}
+
+.metaRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 40px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--acct-border-subtle);
+  font-size: var(--font-size-label);
+  line-height: 1.4;
+}
+
+.metaLabel {
+  color: var(--settings-muted, var(--muted));
+  flex-shrink: 0;
+}
+
+.metaValue {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  margin: 0;
+  color: var(--text-emphasis);
+  font-weight: var(--font-weight-medium);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.alert {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 7px;
+  margin: 0 0 14px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--acct-subtle-fill);
+  color: var(--text);
+  font-size: var(--font-size-caption);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.fields .alert,
+.alert:last-child {
+  margin: 0;
+}
+
+.alert[data-tone="error"] {
+  background: var(--acct-danger-bg);
+  color: var(--acct-danger-text);
+}
+
+.alert[data-tone="info"] {
+  background: var(--acct-ready-bg);
+  color: var(--acct-ready-text);
+}
+
+.alertIcon {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.alertBody {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.stateMessage {
+  padding: 18px 0;
+  text-align: center;
+  color: var(--settings-muted, var(--muted));
+  font-size: var(--font-size-compact);
+  line-height: 1.5;
+}
+
+.spin {
+  animation: acct-spin 0.9s linear infinite;
+}
+
+@keyframes acct-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modeTab,
+  .input,
+  .passwordToggle,
+  .codeAction,
+  .captchaAction,
+  .primaryBtn,
+  .secondaryBtn,
+  .reconnectBtn,
+  .textBtn {
+    transition: none;
+  }
+
+  .spin {
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .iconBox,
+  .modeTabs,
+  .input,
+  .codeAction,
+  .captchaAction,
+  .secondaryBtn,
+  .reconnectBtn,
+  .alert {
+    border: 1px solid ButtonText;
+  }
+
+  .primaryBtn,
+  .reconnectBtn {
+    border: 1px solid ButtonText;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .modeTab[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+  }
+}
+
+/* 禁用仅阻止操作，不对整组控件做亮度切换。 */
+.card :is(button, input, select, textarea):disabled {
+  opacity: 1;
+}
+
+.operationStatus {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 20px;
+  margin-top: 8px;
+  color: var(--settings-muted, var(--muted));
+  font-size: var(--font-size-caption);
+  line-height: 20px;
+}
+
+.dialog nav button {
+  transition: none;
+}

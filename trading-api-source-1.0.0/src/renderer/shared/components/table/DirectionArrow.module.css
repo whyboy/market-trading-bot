@@ -1,0 +1,10 @@
+.arrow {
+  flex: none; /* 箭头不被标题压缩。 */
+  width: auto; /* 宽高比例由 SVG 的 viewBox 决定。 */
+  height: var(--direction-arrow-height, calc(1cap + 1px * var(--sector-scale, 1)));
+  vertical-align: baseline; /* 实心图形底边对齐文字基线。 */
+}
+
+.down {
+  transform: rotate(180deg); /* 上下方向共用同一圆角轮廓。 */
+}

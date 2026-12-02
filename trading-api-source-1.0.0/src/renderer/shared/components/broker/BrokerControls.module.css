@@ -1,0 +1,46 @@
+.accountSelect[data-variant="toolbar"] {
+  --toolbar-expanded-text: var(--table-toolbar-text);
+  flex: 0 1 auto;
+  margin-right: auto;
+  min-width: 0;
+  max-width: 100%;
+  height: var(--sector-control-height);
+  min-height: var(--sector-control-height);
+  padding: 0;
+  gap: calc(6px * var(--query-scale, 1));
+}
+.accountSelect[data-variant="toolbar"]:first-child {
+  padding-inline-start: 0;
+}
+.accountSelect > span {
+  line-height: 1.5;
+}
+.accountSelect > svg {
+  width: calc(14px * var(--query-scale, 1));
+  height: calc(14px * var(--query-scale, 1));
+}
+.iconButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--sector-control-height);
+  height: var(--sector-control-height);
+  padding: 0;
+}
+.iconButton svg {
+  width: calc(15px * var(--query-scale, 1));
+  height: calc(15px * var(--query-scale, 1));
+}
+.positive {
+  color: var(--market-up);
+}
+.negative {
+  color: var(--market-down);
+}
+.flat {
+  color: var(--market-flat);
+}
+.profitRate {
+  font-size: calc(var(--font-size-compact) * var(--query-scale, 1));
+}

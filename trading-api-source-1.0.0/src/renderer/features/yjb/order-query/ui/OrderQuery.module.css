@@ -1,0 +1,425 @@
+.root {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  color: var(--text);
+  background: var(--panel);
+  font-size: calc(var(--font-size-caption) * var(--query-scale, 1));
+  font-variant-numeric: tabular-nums;
+}
+:where(.root) button,
+:where(.root) input {
+  font: inherit;
+}
+.root button:disabled {
+  cursor: default;
+  color: var(--text-disabled);
+}
+.root button:not([role="tab"]):focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+.root > section,
+.queryContent > section,
+.bank > section {
+  flex: 1;
+  min-height: 0;
+}
+.filters {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 4px 12px;
+  font-size: calc(var(--font-size-caption) * var(--query-scale, 1));
+  font-weight: var(--font-weight-regular);
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.filters label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.records > .recordFilters {
+  gap: 6px;
+}
+.records > .recordFilters > *,
+.records > .recordFilters .range > * {
+  flex-shrink: 0;
+}
+.records > .recordFilters .range {
+  flex-wrap: nowrap;
+}
+.records > .recordFilters button {
+  height: var(--sector-control-height);
+  padding-top: 0;
+  padding-bottom: 0;
+}
+.recordFilters.bankFilters {
+  column-gap: calc(24px * var(--query-scale, 1));
+}
+.bankCard {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.filters input,
+.transfer input {
+  color: var(--text);
+  background: var(--field-bg);
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  padding: 4px 6px;
+  min-width: 0;
+}
+.queryContent {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  flex-direction: column;
+  overflow: hidden;
+}
+.hint {
+  color: var(--muted);
+}
+.footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.footer time {
+  margin-left: auto;
+}
+.positive {
+  color: var(--market-up);
+}
+.negative {
+  color: var(--market-down);
+}
+.error {
+  color: var(--danger);
+  padding: 0 10px;
+}
+.flat {
+  color: var(--market-flat);
+}
+.message {
+  padding: 0 10px;
+  color: var(--muted);
+}
+.bank {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.transfer {
+  overflow: auto;
+  padding: 12px;
+  max-width: 700px;
+}
+.transfer form {
+  display: grid;
+  gap: 14px;
+}
+.transfer label {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.transfer input {
+  flex: 1;
+}
+.transfer p {
+  margin: 0;
+  line-height: 1.6;
+}
+.transfer .hint {
+  display: block;
+}
+.link {
+  border: 0;
+  color: var(--accent);
+  background: transparent;
+}
+/* 常态可读、行悬停提亮、按钮悬停显示动作色；三层反馈只改变颜色。 */
+.root .cancelRecords .rowAction {
+  --action-color: var(--trade-buy);
+  --order-label-border: var(--line);
+  --order-label-bg: color-mix(in srgb, var(--text) 3%, transparent);
+  --order-label-pad-x: calc(6px * var(--sector-scale));
+  --order-label-pad-y: calc(4px * var(--sector-scale));
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+  padding: 0 var(--order-label-pad-x);
+  border: 0;
+  border-radius: calc(5px * var(--sector-scale));
+  background: transparent;
+  color: var(--table-name-text);
+  font-size: var(--sector-font-size);
+  font-weight: var(--font-weight-medium);
+  line-height: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 120ms ease-out;
+}
+.root .cancelRecords .rowAction[data-action="reenter"] {
+  --action-color: var(--accent);
+}
+/* :where 不提高行状态的优先级，按钮自身悬停的橙/蓝反馈始终优先。 */
+.root
+  .cancelRecords
+  :where(tr:hover, tr:focus-within, tr[aria-selected="true"])
+  .rowAction:not(:disabled) {
+  --order-label-border: color-mix(in srgb, var(--line-strong) 65%, var(--text-emphasis));
+}
+.root .cancelRecords :where(tr:hover, tr:focus-within) .rowAction:not(:disabled) {
+  color: var(--text-emphasis);
+}
+.root .cancelRecords .rowAction:hover:not(:disabled),
+.root .cancelRecords .rowAction:focus-visible:not(:disabled) {
+  --order-label-border: var(--action-color);
+  --order-label-bg: color-mix(in srgb, var(--action-color) 10%, transparent);
+  color: var(--action-color);
+  outline-color: var(--action-color);
+}
+.root .cancelRecords .rowAction:disabled {
+  color: var(--text-subtle);
+  opacity: 1;
+}
+.notice,
+.confirm {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  margin-top: 8px;
+  line-height: 1.7;
+}
+.confirm button + button {
+  margin-left: 10px;
+}
+.cardList {
+  padding: 12px;
+  display: grid;
+  gap: 12px;
+  overflow: auto;
+}
+.cardList article {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  display: grid;
+  gap: 8px;
+}
+.cancelFooter {
+  display: flex;
+  align-items: center;
+  padding: calc(8px * var(--sector-scale)) calc(12px * var(--sector-scale));
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  flex-shrink: 0;
+}
+.cancelBar {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: calc(8px * var(--sector-scale));
+}
+/* 高于宿主 .root button 的 font 简写，避免嵌入买卖组件后字号和行高被重置。 */
+.root .batchButton,
+.root .batchButtonPrimary {
+  --batch-action-color: var(--trade-cancel);
+  display: inline-flex;
+  align-items: stretch;
+  justify-content: center;
+  height: calc(30px * var(--sector-scale));
+  padding: 0 calc(14px * var(--sector-scale));
+  border: 1px solid color-mix(in srgb, var(--batch-action-color) 42%, var(--line));
+  border-radius: calc(6px * var(--sector-scale));
+  background: color-mix(in srgb, var(--batch-action-color) 5%, transparent);
+  color: var(--batch-action-color);
+  font-size: calc(var(--font-size-body) * var(--sector-scale));
+  font-weight: var(--font-weight-medium);
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out;
+}
+.root .batchButton[data-side="buy"] {
+  --batch-action-color: var(--trade-buy);
+}
+.root .batchButton[data-side="sell"] {
+  --batch-action-color: var(--trade-sell);
+}
+.root .batchButtonPrimary {
+  --batch-action-color: var(--danger);
+}
+.batchButtonPrimary {
+  margin-left: calc(12px * var(--sector-scale));
+}
+.batchButton:hover:not(:disabled),
+.batchButtonPrimary:hover:not(:disabled),
+.batchButton:focus-visible:not(:disabled),
+.batchButtonPrimary:focus-visible:not(:disabled),
+.batchButton[data-active="true"],
+.batchButtonPrimary[data-active="true"] {
+  border-color: var(--batch-action-color);
+  background: color-mix(in srgb, var(--batch-action-color) 12%, transparent);
+}
+.root .batchButton:disabled,
+.root .batchButtonPrimary:disabled {
+  opacity: 1;
+  border-color: var(--line);
+  background: transparent;
+  color: var(--muted);
+}
+.cancelPanel {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.records td[data-column-role="numeric"] {
+  text-align: left;
+}
+.records th[data-column-role="numeric"] [data-list-header-inner] {
+  justify-content: flex-start;
+}
+.root .cancelRecords th[data-column-id="quickActions"] [data-list-header-inner] {
+  justify-content: center;
+  padding-inline: var(--list-leading-padding, calc(6px * var(--sector-scale)));
+}
+.root .cancelRecords th[data-column-id="quickActions"] [data-list-header-content] {
+  padding-right: 0;
+}
+.root .cancelRecords td:has(.quickActions) {
+  text-align: center;
+  padding-inline: var(--list-leading-padding, calc(6px * var(--sector-scale)));
+}
+/* 每列从同一行顶点开始排版，禁止由嵌套行内块或原生按钮合成表格基线。 */
+.root .cancelRecords tbody td {
+  vertical-align: top;
+}
+.cancelCell {
+  --cancel-cell-height: calc(
+    var(--sector-row-height) - var(--sector-cell-padding-top) - var(--sector-cell-padding-bottom) -
+      var(--sector-row-border-width)
+  );
+  height: var(--cancel-cell-height);
+  line-height: var(--cancel-cell-height);
+  min-width: 0;
+}
+.cancelCell > span {
+  display: block;
+  height: 100%;
+  min-width: 0;
+}
+.quickActions {
+  display: flex;
+  justify-content: center;
+  gap: calc(6px * var(--sector-scale));
+  white-space: nowrap;
+}
+.quickActions .rowAction {
+  margin: 0;
+}
+.stockName {
+  font-size: var(--sector-font-size);
+  font-weight: var(--font-weight-medium);
+  color: var(--table-name-text);
+}
+.orderBuy {
+  color: var(--market-up);
+}
+.orderSell {
+  color: var(--market-down);
+}
+.orderLabel {
+  position: relative;
+  isolation: isolate;
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  line-height: inherit;
+  white-space: nowrap;
+}
+/* 装饰层不占据行高；同高文字容器统一基线，字形度量只决定框的边界。 */
+.orderLabel::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  box-sizing: border-box;
+  top: calc(var(--order-ink-top, 0px) - var(--order-label-pad-y));
+  height: calc(var(--order-ink-height, 1em) + 2 * var(--order-label-pad-y));
+  inset-inline: calc(-1 * var(--order-label-pad-x, 0px));
+  border: calc(1px * var(--sector-scale)) solid var(--order-label-border, transparent);
+  border-radius: inherit;
+  background: var(--order-label-bg, transparent);
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out;
+}
+.orderLabelBaseline {
+  display: inline-block;
+  width: 0;
+  height: 0;
+  vertical-align: baseline;
+}
+.orderLabel[data-decorated="false"]::before {
+  content: none;
+}
+.centeredOrderText {
+  position: relative;
+  top: var(--order-ink-offset, 0px);
+}
+.records .orderCancelled {
+  color: var(--muted);
+}
+.orderCancelling {
+  color: var(--warning);
+}
+.range {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.rangePreset {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding-inline: calc(8px * var(--sector-scale));
+}
+.rangeLabel {
+  margin-left: 4px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+}
+.cashNotice {
+  margin-left: calc(12px * var(--query-scale, 1));
+}
+.settingRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+.settingGroup {
+  display: grid;
+  gap: 16px;
+}

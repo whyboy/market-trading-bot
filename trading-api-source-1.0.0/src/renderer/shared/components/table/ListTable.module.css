@@ -1,0 +1,1131 @@
+/* 列表和挂到文档根节点的日期弹窗共用缩放尺寸，颜色和字重取自公共主题。 */
+.widget,
+.datePicker {
+  font-family: var(--font-ui);
+  --sector-scale: var(--sector-list-scale, 1); /* 整体缩放由组件设置控制 */
+  --sector-aux-font-size: calc(var(--table-aux-font-size) * var(--sector-scale));
+
+  /* ==================== 1. 工具栏：按钮、日期、日期弹窗 ==================== */
+  --sector-toolbar-font-size: calc(var(--table-toolbar-font-size) * var(--sector-scale));
+  --sector-toolbar-letter-spacing: 0; /* 工具栏字间距 */
+  --sector-toolbar-gap: calc(6px * var(--sector-scale)); /* 控件组间距 */
+  --sector-toolbar-padding-x: calc(
+    var(--table-leading-padding) * var(--sector-scale)
+  ); /* 工具栏左右留白 */
+  --sector-control-height: calc(var(--table-control-size) * var(--sector-scale));
+  --sector-control-radius: calc(6px * var(--sector-scale)); /* 工具栏按钮圆角 */
+  --sector-control-padding-x: calc(10px * var(--sector-scale)); /* 普通按钮左右留白 */
+  --sector-control-min-width: calc(44px * var(--sector-scale)); /* 普通按钮最小宽度 */
+  --sector-date-min-width: calc(86px * var(--sector-scale)); /* 日期按钮最小宽度 */
+  --sector-date-padding-x: calc(6px * var(--sector-scale)); /* 日期、恢复实时按钮留白 */
+  --sector-arrow-width: calc(24px * var(--sector-scale)); /* 日期箭头按钮宽度 */
+  --sector-icon-size: calc(14px * var(--sector-scale)); /* 日期箭头图标尺寸 */
+
+  --sector-picker-width: calc(280px * var(--sector-scale)); /* 日期弹窗宽度 */
+  --sector-picker-font-size: calc(var(--font-size-compact) * var(--sector-scale));
+  --sector-picker-line-height: 1.4; /* 日期弹窗文字行高 */
+  --sector-picker-letter-spacing: 0; /* 日期弹窗字间距 */
+  --sector-picker-radius: 8px; /* 日期弹窗外圆角 */
+  --sector-picker-row-height: calc(28px * var(--sector-scale)); /* 日期滚轮每行高度，视窗固定五行 */
+  --sector-picker-row-radius: calc(4px * var(--sector-scale)); /* 日期与操作按钮圆角 */
+  --sector-picker-padding-x: calc(12px * var(--sector-scale)); /* 日期滚轮区左右留白 */
+  --sector-picker-padding-y: calc(10px * var(--sector-scale)); /* 日期滚轮区上下留白 */
+  --sector-picker-gap: calc(6px * var(--sector-scale)); /* 年月日滚轮之间间距 */
+  --sector-picker-unit-width: calc(18px * var(--sector-scale)); /* 年月日单位预留宽度 */
+  --sector-picker-action-gap: calc(8px * var(--sector-scale)); /* 取消、确定按钮间距 */
+  --sector-picker-action-padding-y: calc(8px * var(--sector-scale)); /* 日期弹窗操作区上下留白 */
+  --sector-picker-action-min-width: calc(56px * var(--sector-scale)); /* 日期弹窗按钮最小宽度 */
+  --sector-picker-confirm-hover-bg: color-mix(
+    in srgb,
+    var(--text-emphasis) 84%,
+    var(--app-bg)
+  ); /* 确定按钮悬停背景 */
+
+  /* ==================== 2. 表头：文字、行高、排序、分隔线 ==================== */
+  --sector-header-height: calc(var(--table-header-size) * var(--sector-scale)); /* 公共表头行高度 */
+  --sector-header-line-height: 1.2; /* 表头及多行标题文字行高 */
+  --sector-header-letter-spacing: 0; /* 表头字间距 */
+  --sector-header-padding-x: calc(7px * var(--sector-scale)); /* 表头单元格左右呼吸留白 */
+  --sector-header-divider-height: calc(14px * var(--sector-scale)); /* 竖分隔线高度 */
+  --sector-header-divider-active-height: calc(20px * var(--sector-scale)); /* 拖动分隔线高亮高度 */
+  --sector-header-sort-gap: calc(2px * var(--sector-scale)); /* 排序箭头间距及文字间距 */
+
+  /* ==================== 3. 表格：数据、状态提示、底部区间、分时浮层 ==================== */
+  --sector-row-height: calc(
+    26px * var(--sector-scale)
+  ); /* 数据行高度，与 layout.ts 的 LIST_ROW_HEIGHT 保持单一来源 */
+  --sector-font-size: calc(var(--table-data-font-size) * var(--sector-scale));
+  --sector-line-height: 1.2; /* 数据单元格文字行高 */
+  --sector-letter-spacing: 0; /* 数据字间距 */
+  --sector-row-border-width: 0px; /* 默认不绘制行底边，避免密集行情表出现视觉拥挤 */
+  --sector-cell-padding-x: calc(7px * var(--sector-scale)); /* 数据单元格左右呼吸留白 */
+  --sector-cell-padding-top: 0px; /* 数据单元格顶部留白 */
+  --sector-cell-padding-bottom: calc(
+    1px * var(--sector-scale)
+  ); /* 数据单元格底部留白，补偿资源圆体视觉偏下 */
+  --sector-name-padding: calc(var(--table-leading-padding) * var(--sector-scale));
+  --sector-child-indent: calc(14px * var(--sector-scale)); /* 子板块缩进 */
+  --sector-child-line-top: calc(-7px * var(--sector-scale)); /* 子板块连接线上偏移 */
+  --sector-child-line-left: calc(-11px * var(--sector-scale)); /* 子板块连接线左偏移 */
+  --sector-child-line-width: calc(7px * var(--sector-scale)); /* 子板块连接线宽度 */
+  --sector-child-line-height: calc(15px * var(--sector-scale)); /* 子板块连接线高度 */
+  --sector-status-line-height: 1.35; /* 状态提示行高 */
+  --sector-status-height: calc(28px * var(--sector-scale)); /* 加载与错误提示条高度 */
+  --sector-status-padding: calc(12px * var(--sector-scale)); /* 状态提示留白 */
+
+  --sector-range-height: calc(44px * var(--sector-scale)); /* 底部区间面板高度 */
+  --sector-range-line-height: 1.25; /* 时间标签行高 */
+  --sector-range-letter-spacing: 0; /* 时间标签字间距 */
+  --sector-range-label-height: calc(18px * var(--sector-scale)); /* 时间标签区域高度 */
+  --sector-range-label-gap: calc(1px * var(--sector-scale)); /* 时间标签与轨道间距 */
+  --sector-range-padding-x: calc(24px * var(--sector-scale)); /* 区间面板左右留白 */
+  --sector-range-padding-y: calc(3px * var(--sector-scale)); /* 区间面板上下留白 */
+  --sector-range-handle-size: calc(12px * var(--sector-scale)); /* 区间手柄实际尺寸 */
+  --sector-range-handle-spacing: calc(18px * var(--sector-scale)); /* 手柄轨道高度及两侧预留空间 */
+  --sector-range-track-height: calc(4px * var(--sector-scale)); /* 区间轨道粗细 */
+  --sector-range-halo: color-mix(in srgb, var(--text-emphasis) 20%, transparent); /* 区间手柄光圈 */
+
+  --sector-overlay-line-height: 1.35; /* 分时浮层文字行高 */
+  --sector-overlay-letter-spacing: 0; /* 分时指标字间距 */
+  --sector-overlay-bg: color-mix(in srgb, var(--panel) 96%, transparent); /* 分时浮层背景 */
+  --sector-overlay-shadow: 0 -4px 16px rgb(0 0 0 / 25%); /* 分时浮层阴影 */
+  --sector-overlay-radius: 6px; /* 分时浮层顶部圆角 */
+  --sector-overlay-header-height: calc(20px * var(--sector-scale)); /* 分时指标行高度 */
+  --sector-overlay-header-line-height: var(
+    --sector-overlay-header-height
+  ); /* 分时指标文字行高，可独立改为倍数 */
+  --sector-overlay-header-gap: calc(4px * var(--sector-scale)); /* 分时指标与图表间距 */
+  --sector-overlay-padding-top: calc(6px * var(--sector-scale)); /* 分时卡片顶部留白 */
+  --sector-overlay-padding-x: calc(12px * var(--sector-scale)); /* 分时卡片左右留白 */
+  --sector-overlay-padding-bottom: calc(8px * var(--sector-scale)); /* 分时卡片底部留白 */
+  --sector-overlay-name-width: calc(28px * var(--sector-scale)); /* 指数简称预留宽度 */
+  --sector-overlay-metrics-padding: 16px; /* 指数简称与指标间距 */
+  --sector-overlay-name-font-size: calc(15px * var(--sector-scale)); /* 指数简称字号 */
+  --sector-overlay-name-letter-spacing: -0.5px; /* 指数简称字间距 */
+  --sector-overlay-chart-height: calc(68px * var(--sector-scale)); /* 分时图高度 */
+  --sector-overlay-trend-width: 1.8; /* SVG 分时曲线粗细 */
+  --sector-overlay-mask-bg: color-mix(in srgb, var(--accent) 22%, transparent); /* 选中时段遮罩 */
+}
+
+.widget {
+  display: flex; /* 弹性布局容器 (display flex) */
+  flex-direction: column; /* 垂直列方向排布 (flex direction column) */
+  height: 100%; /* 高度占满父容器 100% (height 100%) */
+  min-width: 0; /* 允许最小宽度收缩为 0 防止溢出 (min width 0) */
+  min-height: 0; /* 允许最小高度收缩为 0 (min height 0) */
+  overflow: hidden; /* 超出边界部分隐藏 (overflow hidden) */
+  color: var(--table-body-text); /* 默认主文本颜色 (default text color) */
+  background: var(--panel); /* 默认背景颜色 (background color) */
+  letter-spacing: var(--sector-letter-spacing); /* 表格字间距 */
+  line-height: var(--sector-line-height); /* 表格文字行高 */
+  font-size: var(--sector-font-size); /* 字体大小变量 (font size) */
+  font-weight: var(--table-data-font-weight); /* 表格默认字重 */
+  font-variant-numeric: tabular-nums; /* 数字等宽对齐属性 (tabular numbers) */
+}
+
+/* 工具栏和正文分别按各自尺寸缩放。 */
+.toolbar {
+  font-size: var(--sector-toolbar-font-size); /* 工具栏独立字号 */
+  position: relative; /* 相对定位以承载弹窗 (relative position) */
+  display: flex; /* flex（弹性）控件按组排列 */
+  flex-wrap: nowrap; /* 单行排列，宽度不足时水平滚动 */
+  flex: none; /* 防止工具栏被高度压缩 (no flex shrink) */
+  align-items: center; /* 垂直居中对齐 (align center) */
+  gap: var(--sector-toolbar-gap); /* 控件水平间距与碰撞间距 (gap) */
+  height: var(--panel-toolbar-height);
+  margin-inline: var(--sector-toolbar-padding-x);
+  padding: 0;
+  overflow-x: auto; /* 控件保持尺寸，通过水平滚动访问超出部分 */
+  overflow-y: hidden; /* 禁止纵向溢出和出现第二行 */
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  white-space: nowrap; /* 文本不折行 (no wrap) */
+  box-sizing: border-box; /* 盒模型为 border-box (box sizing border box) */
+  font-weight: var(--font-weight-regular);
+  line-height: 1;
+  letter-spacing: var(--sector-toolbar-letter-spacing); /* 使用顶部集中配置 */
+  color: var(--table-toolbar-text); /* 使用顶部集中配置 */
+}
+
+.toolbar:not([data-navigation-position="left"] .toolbar) {
+  --sector-control-height: min(
+    calc(var(--table-control-size) * var(--sector-scale)),
+    calc(var(--panel-toolbar-height) - 1px)
+  );
+}
+
+.toolbar button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+}
+
+.toolbar button:where([aria-expanded="true"]) {
+  color: var(--toolbar-expanded-text, var(--table-toolbar-text-active));
+}
+
+.toolbar button:is(:hover, :focus-visible) {
+  color: var(--table-toolbar-text-hover);
+}
+
+.toolbar button:active,
+.toolbar button[aria-selected="true"],
+.toolbar button[aria-pressed="true"],
+.toolbar button[aria-checked="true"],
+.toolbar button[data-historical] {
+  color: var(--table-toolbar-text-active);
+}
+
+.toolbar button:is(:disabled, [aria-disabled="true"]) {
+  color: var(--text-disabled);
+  opacity: 1;
+  cursor: default;
+}
+
+.toolbarLabel,
+.toolbar button:not([role="combobox"]) > span {
+  text-box: trim-both cap alphabetic;
+}
+
+.button,
+.iconButton,
+.resetButton,
+.dateTrigger {
+  height: var(--sector-control-height);
+}
+
+.button,
+.resetButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  flex: none; /* 恢复实时按钮与其它控件保持相同的收缩规则 */
+  min-width: var(--sector-control-min-width);
+  padding: 0 var(--sector-control-padding-x);
+  line-height: 1;
+}
+
+.resetButton {
+  min-width: auto;
+  padding: 0 var(--sector-date-padding-x);
+}
+
+.iconButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--sector-arrow-width);
+  flex: none;
+  padding: 0;
+}
+
+.dateGroup {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+
+.dateTrigger {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: var(--sector-date-min-width);
+  padding: 0 var(--sector-date-padding-x);
+}
+
+.dateControl {
+  flex: none;
+}
+
+.toolbar :is([data-toolbar-date], .dateGroup > button) {
+  border-radius: var(--sector-control-radius);
+}
+.toolbar :is([data-toolbar-date], .dateGroup > button):enabled:is(:hover, :focus-visible),
+.toolbar [data-toolbar-date][aria-expanded="true"] {
+  background: var(--hover);
+}
+
+.toolbar time {
+  font-variant-numeric: tabular-nums;
+}
+
+.toolbarIcon {
+  width: var(--sector-icon-size);
+  height: var(--sector-icon-size);
+  flex: none;
+}
+
+/* 日期浮层：Portal（传送门）定位避免分区裁切，颜色统一使用共享 token（变量）。 */
+.datePicker {
+  position: fixed;
+  z-index: 1000;
+  width: min(var(--sector-picker-width), calc(100vw - 16px));
+  border: 0;
+  border-radius: var(--sector-picker-radius);
+  background: var(--hover);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  overflow: auto;
+  box-sizing: border-box;
+  font-size: var(--sector-picker-font-size);
+  line-height: var(--sector-picker-line-height);
+  letter-spacing: var(--sector-picker-letter-spacing);
+  font-variant-numeric: tabular-nums;
+}
+
+.datePicker:focus {
+  outline: none;
+}
+
+.datePicker button:focus-visible {
+  outline: 2px solid var(--text-emphasis);
+  outline-offset: -2px;
+}
+
+.dateWeekday {
+  font-size: var(--sector-aux-font-size);
+  color: var(--text-emphasis);
+  font-weight: var(--font-weight-medium);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.dateWheels {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1.2fr 0.85fr 0.85fr auto;
+  align-items: center;
+  gap: var(--sector-picker-gap);
+  height: calc(var(--sector-picker-row-height) * 5 + var(--sector-picker-padding-y) * 2);
+  padding: var(--sector-picker-padding-y) var(--sector-picker-padding-x);
+}
+
+.dateWheelGroup {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--sector-picker-unit-width);
+  align-items: center;
+  min-width: 0;
+}
+
+.dateWheel {
+  grid-column: 1;
+  grid-row: 1;
+  height: calc(
+    var(--sector-picker-row-height) * 5
+  ); /* wheel（滚轮）始终保持五行，行高由 DOM 实测 */
+  overflow: hidden;
+  touch-action: none;
+  overscroll-behavior: contain;
+  cursor: var(--cursor-grab, grab);
+  user-select: none;
+}
+
+.dateWheel:active {
+  cursor: var(--cursor-grabbing, grabbing);
+}
+
+.dateWheelTrack {
+  display: flex;
+  flex-direction: column;
+}
+
+.dateWheel button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  height: var(--sector-picker-row-height);
+  padding: 0;
+  border: 0;
+  border-radius: var(--sector-picker-row-radius);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: inherit;
+}
+
+.dateWheel button.dateWheelNear {
+  color: var(--text);
+}
+
+.dateWheel button:hover {
+  background: var(--selected-hover);
+  color: var(--table-toolbar-text-hover);
+}
+
+.dateWheel button.dateWheelSelected {
+  color: var(--table-toolbar-text-active);
+  background: var(--selected); /* 仅高亮当前值，移除额外装饰底条 */
+  font-weight: var(--font-weight-medium);
+}
+
+.dateWheelUnit {
+  grid-column: 2;
+  grid-row: 1;
+  color: var(--muted);
+  font-size: var(--sector-aux-font-size);
+  pointer-events: none;
+  user-select: none;
+}
+
+.datePickerActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sector-picker-action-gap);
+  padding: var(--sector-picker-action-padding-y) var(--sector-picker-padding-x);
+}
+
+.datePickerCancel,
+.datePickerConfirm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--sector-picker-action-min-width);
+  height: var(--sector-picker-row-height);
+  padding: 0 var(--sector-picker-padding-x);
+  border: 0;
+  border-radius: var(--sector-picker-row-radius);
+  font: inherit;
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+  transition: background-color 120ms ease-out;
+}
+
+.datePickerCancel {
+  background: var(--surface-elevated);
+  color: var(--text);
+}
+
+.datePickerCancel:hover {
+  background: var(--hover);
+}
+
+.datePickerConfirm {
+  background: var(--text-emphasis);
+  color: var(--app-bg);
+}
+
+.datePickerConfirm:hover {
+  background: var(--sector-picker-confirm-hover-bg);
+}
+/* 区间统计：单个 switch（开关）图标按钮统一鼠标与键盘交互。 */
+.rangeToggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--sector-control-height);
+  height: var(--sector-control-height);
+  padding: 0;
+  border: 0;
+  border-radius: var(--sector-control-radius);
+  background: transparent;
+  cursor: pointer;
+  user-select: none;
+}
+
+.rangeToggleIcon {
+  width: calc(16px * var(--sector-scale));
+  height: calc(16px * var(--sector-scale));
+  flex: none;
+}
+
+.toolbarActions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: calc(4px * var(--sector-scale));
+  margin-left: auto;
+}
+
+.toolbarActions > button {
+  box-sizing: border-box;
+  flex: none;
+  width: var(--sector-control-height);
+  height: var(--sector-control-height);
+}
+
+.toolbarActions > button svg {
+  width: calc(16px * var(--sector-scale));
+  height: calc(16px * var(--sector-scale));
+}
+
+.toolbar > .settingsButton {
+  margin-left: auto;
+}
+
+/* Table scrolling: one internal scroll container prevents nested scroll behavior. */
+.tableViewport {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.tableScroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overflow-anchor: none; /* 窗口换行和占位高度变化不触发浏览器的额外滚动补偿。 */
+  display: flex;
+  flex-direction: column;
+}
+.tableScroll[data-row-navigation-pending]:focus {
+  outline: none;
+}
+.tableViewport[data-list-header-divider] {
+  position: relative;
+  --sector-header-height: var(--panel-toolbar-height);
+}
+.tableViewport[data-list-header-divider] .headerAction > button {
+  max-height: 100%;
+}
+.tableViewport[data-list-header-divider] th button {
+  min-height: 0;
+  max-height: 100%;
+}
+.tableViewport[data-list-header-divider] .headerSortLabel:has([data-list-sort-line]:nth-child(2)) {
+  font-size: min(1em, calc(var(--panel-toolbar-height) / 2 / var(--sector-header-line-height)));
+}
+.tableViewport[data-list-header-divider]::after {
+  content: "";
+  position: absolute;
+  z-index: 2;
+  inset-inline: var(--sector-toolbar-padding-x);
+  top: calc(var(--sector-header-height) - 1px);
+  border-bottom: 1px solid var(--line);
+  pointer-events: none;
+}
+
+/* Dense market table: fixed layout keeps configured column widths stable. */
+.table {
+  margin: 0;
+  padding: 0;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+  flex: none;
+}
+
+.resizableTable {
+  margin-right: calc(32px * var(--sector-scale)); /* 滚动末端保留调宽空间，不添加虚假数据列。 */
+}
+
+.withHeaderAction {
+  --sector-header-action-padding: var(--sector-toolbar-padding-x);
+  --sector-header-action-width: calc(
+    var(--sector-control-height) + 2 * var(--sector-header-action-padding)
+  );
+  position: relative;
+  min-width: 0;
+}
+
+.withHeaderAction .resizableTable {
+  margin-right: calc(var(--sector-header-action-width) + 32px * var(--sector-scale));
+}
+
+.headerAction {
+  position: absolute;
+  inset: 0 0 auto auto;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  gap: calc(4px * var(--sector-scale));
+  width: var(--sector-header-action-width);
+  height: var(--sector-header-height);
+  padding-inline: var(--sector-header-action-padding);
+  background: var(--panel);
+}
+
+.table th,
+.table td {
+  box-sizing: border-box;
+  height: var(--sector-row-height);
+  vertical-align: middle;
+}
+
+:where(.table th, .table td) {
+  text-align: left;
+}
+
+:where(.table td[data-align="left"]) {
+  text-align: left;
+}
+
+:where(.table td[data-align="center"]) {
+  text-align: center;
+}
+
+:where(.table td[data-align="right"]) {
+  text-align: right;
+}
+
+.table td {
+  font-size: var(--sector-font-size); /* 单元格字号 (font size) */
+  font-weight: var(--table-data-font-weight); /* 数据字重 */
+  color: var(--table-body-text); /* 表体主文字深灰 (main text color) */
+  font-variant-numeric: tabular-nums; /* 数字等宽对齐属性 (tabular numbers) */
+  line-height: var(--sector-line-height); /* 数据文字行高 */
+  padding: var(--sector-cell-padding-top) var(--sector-cell-padding-x)
+    var(--sector-cell-padding-bottom); /* 单元格内边距 */
+  overflow: hidden; /* 超出隐藏 (overflow hidden) */
+  text-overflow: ellipsis; /* 溢出显示省略号 (text overflow ellipsis) */
+  white-space: nowrap; /* 单行不换行 (white space nowrap) */
+  border-bottom: var(--sector-row-border-width) solid var(--table-row-line); /* 数据行底边 */
+  /* 行高亮随键盘焦点即时切换，连续换行时不叠加背景渐变。 */
+}
+
+.table td[data-column-role="index"] {
+  color: var(--text-subtle);
+  font-size: var(--sector-aux-font-size);
+  font-weight: var(--font-weight-regular);
+  padding-inline: calc(4px * var(--sector-scale));
+}
+
+.table td[data-column-role="name"] {
+  padding-inline-start: var(--sector-name-padding);
+}
+
+.table td.windowSpacer {
+  background: var(--panel); /* 窗口外占位同样使用表格主题底色。 */
+  padding: 0; /* 固定占位高度不受内边距影响。 */
+  border: 0; /* 占位不画数据边界。 */
+}
+
+.table td.columnSpacer {
+  padding: 0; /* 横向跨列占位保留原列宽、行边界和选中背景，不承载数据内容。 */
+}
+
+.table thead {
+  position: sticky; /* 整个表头共享层叠上下文，跨列手柄不会被相邻表头遮挡。 */
+  top: 0;
+  z-index: 1;
+}
+
+.tableHeaderViewport {
+  flex: none;
+  overflow: hidden;
+  background: var(--panel);
+}
+.tableHeaderViewport .table thead {
+  position: static;
+}
+
+.table th {
+  position: relative; /* 合并按钮和手柄的定位容器，不建立独立层叠上下文。 */
+  height: var(--sector-header-height);
+  background: var(--panel);
+  color: var(--table-header-text);
+  font-size: calc(var(--table-header-font-size) * var(--sector-scale));
+  font-weight: var(--font-weight-medium);
+  line-height: var(--sector-header-line-height);
+  letter-spacing: var(--sector-header-letter-spacing);
+  padding: 0;
+  overflow: visible; /* 列宽手柄的命中区跨越单元格边界。 */
+  white-space: nowrap;
+}
+
+.headerCell {
+  user-select: none;
+}
+
+.table th:is(:hover, :focus-within),
+.table th:is(:hover, :focus-within) .headerSortActive,
+.headerAction button:is(:hover, :focus-visible):enabled {
+  color: var(--table-toolbar-text-active);
+}
+
+.headerCellInner {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: var(--sector-header-height);
+  box-sizing: border-box;
+  padding: 0 var(--sector-header-padding-x);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+:where(.table th[data-align="left"] .headerCellInner) {
+  justify-content: flex-start;
+}
+
+:where(.table th[data-align="center"] .headerCellInner) {
+  justify-content: center;
+}
+
+:where(.table th[data-align="right"] .headerCellInner) {
+  justify-content: flex-end;
+}
+
+.table th[data-column-role="index"] .headerCellInner {
+  padding-inline: calc(4px * var(--sector-scale));
+}
+
+.table th[data-column-role="name"] .headerCellInner {
+  padding-inline-start: var(--sector-name-padding);
+}
+
+.table :is(th, td)[aria-colindex="1"] {
+  --list-leading-padding: calc(var(--table-leading-padding) * var(--sector-scale));
+}
+
+.table td[aria-colindex="1"],
+.table th[aria-colindex="1"] .headerCellInner {
+  padding-inline-start: var(--list-leading-padding);
+}
+
+.table td[aria-colindex="1"][data-align="center"],
+.table th[aria-colindex="1"][data-align="center"] .headerCellInner {
+  padding-inline-end: var(--list-leading-padding);
+}
+
+.rowNumberMeasure {
+  position: absolute;
+  visibility: hidden;
+  font-variant-numeric: tabular-nums;
+}
+
+.headerDividerLeft,
+.headerDividerRight {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 1px;
+  height: var(--sector-header-divider-height);
+  background: var(--line-strong);
+  pointer-events: none;
+  opacity: 0;
+}
+
+.headerDividerLeft {
+  left: 0;
+}
+
+.headerDividerRight {
+  right: 0;
+}
+
+.columnResizeHandle {
+  position: absolute;
+  top: 0;
+  right: -6px;
+  width: 12px; /* 边界左右各 6px，统一两个方向的命中范围。 */
+  height: 100%;
+  cursor: var(--cursor-col-resize, col-resize); /* 颜色由公共主题固定，避免原生光标明暗变化。 */
+  z-index: 2;
+  touch-action: none;
+  user-select: none;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.headerCell:last-child .columnResizeHandle {
+  right: 0; /* 末列没有相邻列，命中区全部留在表格内，避免被滚动视口裁掉。 */
+  justify-content: flex-end;
+}
+
+.columnResizeLine {
+  width: 1px;
+  height: var(--sector-header-divider-height);
+  background: var(--line-strong);
+  pointer-events: none;
+  opacity: 0;
+  transition:
+    background 0.15s ease,
+    height 0.15s ease;
+}
+
+.headerCell:hover .headerDividerLeft,
+.headerCell:hover .headerDividerRight,
+.headerCell:hover .columnResizeLine {
+  opacity: 1;
+}
+
+.columnResizeHandle:hover .columnResizeLine,
+.columnResizeHandle:active .columnResizeLine {
+  opacity: 1;
+  background: var(--accent);
+  height: var(--sector-header-divider-active-height);
+}
+
+.table tbody tr {
+  cursor: pointer;
+  outline: none;
+}
+
+.table tbody tr:hover td {
+  background: var(--hover);
+}
+
+:where(.tableScroll:not([data-row-navigation-preview]))
+  .table
+  tbody
+  tr:is(.selectedRow, :focus-visible)
+  td,
+.table tbody tr[data-list-row-preview] td {
+  background: var(--selected);
+}
+
+:where(.tableScroll:not([data-row-navigation-preview])) .table tbody tr.selectedRow td:first-child,
+.table tbody tr[data-list-row-preview] td:first-child {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.table th button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: calc(24px * var(--sector-scale));
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.table th button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: var(--radius-xs);
+}
+
+.headerLabel {
+  display: inline-block;
+  width: max-content; /* 测量标题自然宽度，不受当前列宽裁剪。 */
+  flex: none; /* 表头下限负责保护完整文字。 */
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.headerSortLabel {
+  --header-sort-arrow-width: calc(1em * 5 / 6); /* 留出箭头宽度，切换排序时复用。 */
+  display: inline-grid;
+  grid-template-columns: [title] max-content [arrow] var(--header-sort-arrow-width);
+  align-items: baseline;
+  width: max-content; /* 长标题和多行标题均以自然宽度测量。 */
+  flex: none; /* 缓存下限保护文字与箭头，不让它们互相挤压。 */
+  column-gap: var(--sector-header-sort-gap);
+}
+
+:where(.table th[data-align="right"]) .headerSortLabel {
+  grid-template-columns: [arrow] var(--header-sort-arrow-width) [title] max-content;
+  text-align: right;
+}
+
+.headerSortLine {
+  grid-column: title;
+}
+
+.table th[data-column-role="index"] .headerSortLabel {
+  grid-template-columns: var(--header-sort-arrow-width) [title] max-content [arrow] var(
+      --header-sort-arrow-width
+    );
+}
+
+.headerSortArrow {
+  --direction-arrow-height: 0px;
+  grid-column: arrow;
+  position: relative;
+  block-size: 0; /* 从标题文字的同一条基线定位，不占行高。 */
+}
+
+.headerSortArrow svg {
+  position: absolute;
+  bottom: calc(-1 * var(--header-sort-arrow-descent, 0px));
+  inset-inline-start: 0;
+}
+
+:where(.table th[data-align="right"]) .headerSortArrow svg {
+  inset-inline: auto 0;
+}
+
+.headerSortActive {
+  color: var(--table-toolbar-text-active);
+}
+
+/* Hierarchy: indentation and a subtle connector express parent/child structure. */
+.sector,
+.childSector {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  line-height: var(--sector-line-height);
+  max-width: 100%;
+}
+
+.childSector {
+  position: relative;
+  margin-left: var(--sector-child-indent); /* 仅子板块使用配置中的缩进 */
+}
+
+.childSector::before {
+  position: absolute;
+  top: var(--sector-child-line-top);
+  left: var(--sector-child-line-left);
+  width: var(--sector-child-line-width);
+  height: var(--sector-child-line-height);
+  border-bottom: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+  content: "";
+}
+
+.sector strong,
+.childSector strong {
+  display: block;
+  font-size: var(--sector-font-size); /* 字体大小 (font size) */
+  font-weight: var(--font-weight-medium); /* 板块名称独立字重 */
+  color: var(--table-name-text); /* 采用表体主文本碳墨深灰 (main text color) */
+  max-width: 100%; /* 最大宽度 100% (max width) */
+  overflow: hidden; /* 超出隐藏 (overflow hidden) */
+  text-overflow: ellipsis; /* 溢出省略号 (text overflow ellipsis) */
+  white-space: nowrap; /* 单行不换行 (white space nowrap) */
+}
+
+/* 含角标的股票名称列：空间不足时先隐藏溢出角标，始终优先完整展示股票名。 */
+.sector strong.nameWithTags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  align-content: flex-start;
+  block-size: 1lh;
+  column-gap: calc(4px * var(--sector-scale));
+  overflow: hidden;
+}
+
+.nameLabel {
+  display: block;
+  flex: 0 0 auto;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nameTag {
+  flex: none;
+  color: var(--text-annotation);
+  font-size: var(--sector-aux-font-size);
+  font-weight: var(--font-weight-regular);
+}
+
+.annotation {
+  color: var(--text-annotation);
+}
+
+.metricTrackCell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: calc(6px * var(--sector-scale));
+  max-width: 100%;
+}
+
+.metricTrackCell > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.metricTrack {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  width: calc(28px * var(--sector-scale));
+  height: calc(4px * var(--sector-scale));
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--text) 10%, transparent);
+  overflow: hidden;
+}
+
+.metricTrackFill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+}
+
+.metricTrackPositive {
+  background: color-mix(in oklab, var(--market-up) 78%, transparent);
+}
+
+.metricTrackNegative {
+  background: color-mix(in oklab, var(--market-down) 78%, transparent);
+}
+
+/* Codes use the UI typeface with tabular numerals for stable alignment. */
+.sectorCode {
+  color: var(--text-code); /* 代码列沉稳次级中灰 (code text color) */
+  font-size: var(--sector-aux-font-size);
+  font-weight: var(--font-weight-regular); /* 代码常规字重，突出名称与核心行情数据 */
+  font-variant-numeric: tabular-nums; /* 数字等宽对齐属性 (tabular numbers) */
+}
+
+/* 数字 + 中文金额单位使用同一 UI 字体，避免数字与“亿”字视觉高度不一致。 */
+.amountValue {
+  font-size: var(--sector-font-size); /* 字体大小 (font size) */
+  font-weight: var(--table-data-font-weight); /* 金额数据字重 */
+  font-variant-numeric: tabular-nums; /* 数字等宽对齐属性 (tabular numbers) */
+}
+
+.strength {
+  font-size: var(--sector-font-size); /* 字体大小 (font size) */
+  font-weight: var(--table-data-font-weight); /* 强度数据字重 */
+  font-variant-numeric: tabular-nums; /* 数字等宽对齐属性 (tabular numbers) */
+}
+
+.positive {
+  color: var(--market-up);
+}
+
+.negative {
+  color: var(--market-down);
+}
+
+.neutral {
+  color: var(--table-body-text); /* 中性数据使用主文本深灰色 (neutral color) */
+}
+
+.flat {
+  color: var(--table-body-text); /* 平盘文字与普通正文同亮度，不改变曲线配色。 */
+}
+
+/* Status rows remain compact and do not change the table rhythm. */
+.statusStrip {
+  flex: none;
+  padding: 0 var(--sector-status-padding);
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--sector-aux-font-size);
+  display: flex;
+  align-items: center;
+  height: var(--sector-status-height);
+  overflow: hidden;
+  white-space: nowrap;
+  font-weight: var(--table-data-font-weight); /* 使用顶部集中配置 */
+  line-height: var(--sector-status-line-height); /* 使用顶部集中配置 */
+}
+
+.error {
+  color: var(--danger);
+}
+
+/* Range panel: compact track and handle geometry for a dense desktop layout. */
+.rangePanel {
+  --slider-scale: var(--sector-scale); /* 公共滑轨和按钮随板块列表整体缩放 */
+  position: relative;
+  flex: 0 0 var(--sector-range-height);
+  box-sizing: border-box;
+  padding: var(--sector-range-padding-y) var(--sector-range-padding-x);
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font-weight: var(--font-weight-regular); /* 使用顶部集中配置 */
+  line-height: var(--sector-range-line-height); /* 使用顶部集中配置 */
+  letter-spacing: var(--sector-range-letter-spacing); /* 使用顶部集中配置 */
+  --settings-slider-track: var(--line-strong); /* 使用顶部集中配置 */
+  --settings-slider-passed: var(--text-emphasis); /* 使用顶部集中配置 */
+  --settings-slider-thumb: var(--text-emphasis); /* 使用顶部集中配置 */
+  --settings-slider-halo: var(--sector-range-halo); /* 使用顶部集中配置 */
+  --settings-focus: var(--text-emphasis); /* 使用顶部集中配置 */
+}
+
+.rangeLabels {
+  position: relative;
+  height: var(--sector-range-label-height);
+  margin-bottom: var(--sector-range-label-gap);
+  margin-right: calc(var(--sector-range-handle-spacing) / 2);
+  margin-left: calc(var(--sector-range-handle-spacing) / 2);
+  font-size: var(--sector-aux-font-size);
+}
+
+.rangeTimeBadge {
+  position: absolute;
+  top: 0;
+  z-index: 3;
+  transform: translateX(-50%);
+  color: var(--text); /* 时间仅用文字展示，保留位置和防重叠逻辑 */
+  font-size: var(--sector-aux-font-size);
+  font-weight: var(--font-weight-regular);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--sector-range-line-height);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.rangeCenterLabel {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  color: var(--muted);
+}
+
+.rangeTrack {
+  position: relative;
+  height: var(--sector-range-handle-spacing);
+  margin: 0 calc(var(--sector-range-handle-spacing) / 2);
+}
+
+.rangeTrack .rangeRail {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  right: 0;
+  left: 0;
+  height: var(--sector-range-track-height); /* 使用顶部集中配置 */
+}
+
+.rangeTrack .rangeHandle {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  translate: -50% -50%; /* 定位先于公共放大效果，保证按钮中心始终对应时间槽 */
+  width: var(--sector-range-handle-size); /* 使用顶部集中配置 */
+  height: var(--sector-range-handle-size); /* 使用顶部集中配置 */
+}
+
+:where(.tableScroll:not([data-row-navigation-preview])) .table tbody tr.selectedRow:hover td,
+.table tbody tr[data-list-row-preview]:hover td {
+  background: var(--selected-hover);
+}
+
+.headerCell[data-sortable="true"] {
+  cursor: pointer;
+}
+
+/* Empty state uses remaining space without introducing a card container. */
+.emptyState {
+  display: grid;
+  flex: 1;
+  place-content: center;
+  color: var(--muted);
+  text-align: center;
+  padding: var(--sector-status-padding);
+  font-size: var(--sector-aux-font-size); /* 使用顶部集中配置 */
+  font-weight: var(--table-data-font-weight); /* 使用顶部集中配置 */
+  line-height: var(--sector-status-line-height); /* 使用顶部集中配置 */
+}
+
+.table td.filteredEmpty {
+  color: var(--muted);
+  text-align: left;
+  cursor: default;
+}

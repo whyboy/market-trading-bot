@@ -1,0 +1,45 @@
+.group {
+  display: grid;
+  grid-template-columns: max-content max-content;
+  column-gap: 16px;
+  justify-content: start;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  align-items: center;
+  min-height: 42px;
+  color: var(--settings-text);
+  font-size: var(--font-size-body);
+}
+
+.label {
+  white-space: nowrap;
+}
+
+.control {
+  display: flex;
+  justify-self: start;
+  align-items: center;
+  gap: 12px;
+  white-space: nowrap;
+}
+
+@container settings-content (max-width: 340px) {
+  .group {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 12px;
+  }
+
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .control {
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+}
