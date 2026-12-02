@@ -7,6 +7,10 @@ services:
     restart: unless-stopped
     ports:
       - "${TRADING_BIND_ADDRESS:-127.0.0.1}:${TRADING_PORT:-8081}:8081"
+    environment:
+      TRADING_ADMIN_USER: ${TRADING_ADMIN_USER:-}
+      TRADING_ADMIN_PASSWORD: ${TRADING_ADMIN_PASSWORD:-}
+      TRADING_SESSION_SECRET: ${TRADING_SESSION_SECRET:-}
     volumes:
       - trading-data:/app/backend/dev/data
       - trading-logs:/app/backend/dev/logs

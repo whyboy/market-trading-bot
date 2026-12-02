@@ -405,3 +405,23 @@ npm run build --prefix frontend
 Python 可通过 `TradingGatewayClient` 调用登录、资金持仓、委托和成交查询，以及显式启用后的交易接口。
 网关使用独立的 Docker Compose `gateway` profile，现有模拟策略尚未自动接入实盘交易。
 部署、接口和 Python 示例见 [交易网关文档](trading-gateway/README.md)。
+
+### 监控室登录
+
+前端与 API 复用现有 8080 入口，无需新增端口。登录地址为 `/login`（例如 `http://172.174.114.133:8080/login`），登录后进入资产、持仓与买卖页面。手动下单服务尚未接入，买卖表单目前不可提交；现有后端监控接口仍保留。
+
+仓库同时提供 Python/FastAPI 模拟策略服务和独立 Node.js 交易网关。当前页面通过同源 `/api` 请求 Python 账户接口，尚未对接 Node.js 网关的券商登录、持仓和买卖接口。页面登录为管理员登录，不是券商账户登录。后续可通过同源代理接入网关。
+
+在项目根目录 `.env` 中配置以下变量（本地直接运行 Python 时，也需将这些变量导出到后端进程环境）：
+
+```dotenv
+TRADING_ADMIN_USER=admin
+TRADING_ADMIN_PASSWORD=替换为自己的强密码
+TRADING_SESSION_SECRET=替换为随机长字符串
+```
+
+`TRADING_SESSION_SECRET` 可用 `python -c "import secrets; print(secrets.token_hex(32))"` 生成。不配置时使用进程内随机密钥，重启后已有会话失效；多进程部署请设置一致的密钥。没有配置用户名或密码时禁止登录及访问监控数据。
+
+修改后运行 `docker compose up -d --build`，继续通过 `http://<服务器地址>:8080` 访问。现有 Nginx 8080 转发配置无需修改。开发模式继续使用 Vite 8080 代理后端 8081。
+
+会话通过 HttpOnly、SameSite=Strict Cookie 保存，有效期 8 小时，支持退出登录；HTTPS 访问时启用 Secure Cookie。公网部署建议在入口配置 HTTPS。`/api/health` 为无需登录的存活检查，监控接口需要先通过 `/api/auth/login` 建立会话。

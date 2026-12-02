@@ -17,6 +17,9 @@ from unittest.mock import Mock, patch
 
 class AppTests(unittest.TestCase):
     def setUp(self):
+        authentication_patch = patch.object(app_module.authentication, 'valid', return_value=True)
+        authentication_patch.start()
+        self.addCleanup(authentication_patch.stop)
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)
         (self.root / 'market_trading_bot/config').mkdir(parents=True)
