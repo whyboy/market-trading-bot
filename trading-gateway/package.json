@@ -1,0 +1,28 @@
+{
+  "name": "trading-gateway",
+  "version": "1.0.0",
+  "private": true,
+  "description": "国金证券无界面交易核心与 Python HTTP 网关",
+  "type": "module",
+  "engines": {
+    "node": "^22.15.0 || >=23.10.0"
+  },
+  "scripts": {
+    "dev": "tsx src/http/index.ts",
+    "start": "node out/gateway/http/index.js",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "tsc -p tsconfig.build.json && tsc-alias -p tsconfig.build.json --resolve-full-paths && node scripts/package-gateway.mjs",
+    "build:core": "tsc -p tsconfig.core.json && tsc-alias -p tsconfig.core.json --resolve-full-paths && node scripts/package-core.mjs"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.4.1",
+    "tsc-alias": "1.9.12",
+    "tsx": "4.20.6",
+    "typescript": "5.8.3",
+    "vitest": "4.1.11"
+  }
+}
