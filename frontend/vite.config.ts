@@ -5,6 +5,6 @@ export default defineConfig({
   server: {
     port: 8090,
     strictPort: true,
-    proxy: { "/browser": "http://127.0.0.1:8092" },
+    proxy: { "/api": "http://127.0.0.1:8091", "/browser": "http://127.0.0.1:8092" },
   },
 });

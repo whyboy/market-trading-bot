@@ -1,566 +1,223 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
-
-type Status = {
-  phase: string;
-  sessionId: string | null;
-  accountMasked: string | null;
-  allowWrites: boolean;
-};
-type Funds = {
-  totalAssets: string;
-  availableCash: string;
-  marketValue: string | null;
-};
-type Position = {
-  stockCode: string;
-  stockName: string;
-  quantity: string;
-  availableQuantity: string;
-  lastPrice: string | null;
-  marketValue: string | null;
-};
-type Selection = {
-  exchangeCode: string;
-  buyStockAccount: string;
-  sellStockAccount: string;
-  stockName: string;
-};
-type Order = {
-  entrustNo: string;
-  stockCode: string;
-  side: string | null;
-  price: string;
-  quantity: string;
-  filledQuantity: string;
-};
-const authenticated = ref(false),
-  checking = ref(true),
-  busy = ref(false),
-  loginError = ref(""),
-  error = ref("");
-const username = ref(""),
-  password = ref(""),
-  status = ref<Status | null>(null);
-const funds = ref<Funds | null>(null),
-  positions = ref<Position[]>([]),
-  orders = ref<Order[]>([]),
-  ordersLoaded = ref(false),
-  loading = ref(false);
-const side = ref<"buy" | "sell">("buy"),
-  symbol = ref(""),
-  quantity = ref("100"),
-  price = ref("");
-const submitting = ref(false),
-  receipt = ref(""),
-  uncertain = ref(false),
-  pendingId = ref("");
-const canSubmit = computed(
-  () => status.value?.allowWrites && !submitting.value && !uncertain.value,
-);
-const money = (value?: string | null) =>
-  value == null
-    ? "—"
-    : Number(value).toLocaleString("zh-CN", {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      });
-const messages: Record<string, string> = {
-  ACCOUNT_IN_USE:
-    "当前实例已有活动账户，请先在原浏览器退出；一个实例仅支持一个登录会话。",
-  UNAUTHORIZED: "请重新登录券商账户。",
-  ORIGIN_REJECTED: "访问地址与服务配置不一致，请检查 TRADING_BROWSER_ORIGIN。",
-  BROKER_REJECTED: "券商拒绝了请求，请检查账号、密码或交易参数。",
-  WRITES_DISABLED: "当前服务未开启交易权限。",
-  SESSION_BUSY: "账户有正在处理的操作，请稍后重试。",
-  SESSION_CHANGED: "券商会话已变化，请重新登录。",
-  SESSION_EXPIRED: "券商会话已失效，请重新登录。",
-  LOGIN_RATE_LIMITED: "登录尝试过于频繁，请一分钟后重试。",
-  REQUEST_TIMEOUT: "请求超时。",
-  INVALID_REQUEST: "输入格式不正确，请检查证券代码、价格和数量。",
-};
-function uuid() {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = (bytes[6]! & 15) | 64;
-  bytes[8] = (bytes[8]! & 63) | 128;
-  const hex = Array.from(bytes, (value) =>
-    value.toString(16).padStart(2, "0"),
-  ).join("");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
-function navigate(path: string) {
-  if (location.pathname !== path) history.replaceState(null, "", path);
-}
-async function request<T>(action: string, body?: unknown): Promise<T> {
-  const controller = new AbortController(),
-    timer = setTimeout(() => controller.abort(), 70000);
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+type AccountConfig = { id: string; mode: string; enabled: boolean }
+type Strategy = { id: string; enable: boolean; instances: AccountConfig[] }
+type ScheduledTask = { instance_id: string; next_execution_at?: string; last_execution?: { state: string; error?: string; scheduled_at: string } }
+type Runtime = { online: boolean; state: string; health?: string; heartbeat_scope?: string; is_trading_day?: boolean | null; scheduler_enabled?: boolean; scheduler_error?: string; scheduled_tasks?: ScheduledTask[]; started_at?: string; heartbeat_at?: string; uptime_seconds?: number; last_execution?: { success: boolean; error?: string; finished_at: string } }
+type Account = { initialized: boolean; as_of?: string; date?: string; cash?: string; equity?: string; initial_cash?: string; positions?: Record<string, { quantity: number }> }
+type Valuation = { date: string; as_of?: string; cash: string; equity: string; positions: Record<string, { quantity: number }>; daily_pnl?: string; daily_return_pct?: string; cumulative_return_pct: string }
+type Comparison = { symbol: string; start_date: string | null; points: { date: string; account_return_pct: string; benchmark_return_pct: string | null }[] }
+type DailyResult = { day: string; execution_payload: string | null; valuation_payload: string | null; valuation_status: string; valuation_error: string; updated_at: string }
+type Fill = { fill_id: string; date: string; executed_at?: string; symbol: string; side: 'buy' | 'sell'; quantity: number; price: string; amount: string; commission: string }
+type Candle = { date: string; open: number; high: number; low: number; close: number }
+type CandleResponse = { symbols: string[]; series: Record<string, { candles: Candle[]; updated_at: string | null; error: string | null }> }
+const runtime = ref<Runtime | null>(null), runtimeError = ref(''), error = ref('')
+const strategies = ref<Strategy[]>([]), strategyId = ref(''), accountId = ref('')
+const account = ref<Account | null>(null), logDates = ref<string[]>([]), selectedDay = ref('')
+const valuations = ref<Valuation[]>([]), comparison = ref<Comparison | null>(null)
+const dailyDialog = ref<HTMLDialogElement | null>(null), dailyResults = ref<DailyResult[]>([])
+const dailyLoading = ref(false), dailyError = ref(''), dailyAccount = ref('')
+let dailyRequestId = 0
+async function openDailyResults() {
+  const id = accountId.value, requestId = ++dailyRequestId
+  dailyAccount.value = id; dailyResults.value = []; dailyError.value = ''; dailyLoading.value = true
+  if (!dailyDialog.value?.open) dailyDialog.value?.showModal()
   try {
-    const response = await fetch(`/browser/v1/${action}`, {
-      method: body === undefined ? "GET" : "POST",
-      credentials: "same-origin",
-      headers: body === undefined ? {} : { "Content-Type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: controller.signal,
-    });
-    const result = await response.json();
-    if (!response.ok || !result.ok) {
-      const code = result.error?.code as string;
-      if (
-        response.status === 401 ||
-        code === "SESSION_CHANGED" ||
-        code === "SESSION_EXPIRED"
-      ) {
-        authenticated.value = false;
-        status.value = null;
-        navigate("/login");
-      }
-      throw new Error(
-        messages[code] || `请求失败（${code || response.status}）`,
-      );
+    const result = await fetchJson<DailyResult[]>(`/api/accounts/${encodeURIComponent(id)}/daily-results`)
+    if (requestId === dailyRequestId) dailyResults.value = result
+  } catch { if (requestId === dailyRequestId) dailyError.value = '每日结果加载失败，请重试。' }
+  finally { if (requestId === dailyRequestId) dailyLoading.value = false }
+}
+function prettyPayload(value: string | null) {
+  if (!value) return '—'
+  try { return JSON.stringify(JSON.parse(value), null, 2) } catch { return value }
+}
+const fills = ref<Fill[]>([]), fillsError = ref(''), loadingFills = ref(false), hasMoreFills = ref(false)
+const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+const latestValuation = computed(() => valuations.value[valuations.value.length - 1])
+const overview = computed(() => latestValuation.value ?? account.value)
+const todayValuation = computed(() => valuations.value.find(item => item.date === today() && item.daily_pnl != null))
+const chartValues = computed(() => valuations.value.filter(item => item.cumulative_return_pct != null && Number.isFinite(Number(item.cumulative_return_pct))))
+const returnChart = computed(() => {
+  const points = comparison.value?.points ?? chartValues.value.map(item => ({ date: item.date, account_return_pct: item.cumulative_return_pct, benchmark_return_pct: null }))
+  if (!points.length) return null
+  const values = points.flatMap(item => [item.account_return_pct, item.benchmark_return_pct].filter((value): value is string => value != null && Number.isFinite(Number(value))).map(Number))
+  if (!values.length) return null
+  const min = Math.min(...values), max = Math.max(...values), range = max - min || 1
+  const first = Date.parse(points[0]!.date), last = Date.parse(points[points.length - 1]!.date)
+  const x = (day: string) => first === last ? 50 : 4 + (Date.parse(day) - first) * 92 / (last - first)
+  const y = (value: string) => max === min ? 50 : 90 - (Number(value) - min) * 80 / range
+  const segments = (key: 'account_return_pct' | 'benchmark_return_pct') => {
+    const result: string[][] = []; let current: string[] = []
+    for (const point of points) {
+      const value = point[key]
+      if (value == null || !Number.isFinite(Number(value))) { if (current.length) result.push(current); current = []; continue }
+      current.push(`${x(point.date)},${y(value)}`)
     }
-    return result.data;
-  } finally {
-    clearTimeout(timer);
+    if (current.length) result.push(current)
+    return result.map(segment => segment.join(' '))
   }
-}
-function restorePending() {
-  pendingId.value = sessionStorage.getItem("trading_pending_order") || "";
-  uncertain.value = Boolean(pendingId.value);
-  if (uncertain.value)
-    receipt.value = "上一笔委托的结果需要核对，请查看当日委托或券商客户端。";
-}
-async function initialize() {
-  status.value = await request<Status>("status");
-  if (status.value.phase !== "ready") throw new Error("券商尚未登录");
-  funds.value = null;
-  positions.value = [];
-  orders.value = [];
-  ordersLoaded.value = false;
-  receipt.value = "";
-  symbol.value = "";
-  price.value = "";
-  authenticated.value = true;
-  navigate("/");
-  restorePending();
-  await refresh();
-}
-async function login() {
-  busy.value = true;
-  loginError.value = "";
+  return { points, account: segments('account_return_pct'), benchmark: segments('benchmark_return_pct') }
+})
+const logText = ref(''), offset = ref(0), hasMore = ref(false), loadingLog = ref(false)
+const dateList = ref<HTMLElement | null>(null)
+const candleData = ref<CandleResponse | null>(null), hiddenSymbols = ref<string[]>([]), candleError = ref('')
+const candleColors = ['#287bba', '#dd9143', '#8a68be', '#319b86', '#cd6b80', '#78844e']
+const visibleCandles = computed(() => (candleData.value?.symbols ?? []).filter(symbol => !hiddenSymbols.value.includes(symbol)))
+const candleChart = computed(() => {
+  const series = candleData.value?.series ?? {}
+  const dates = [...new Set(visibleCandles.value.flatMap(symbol => (series[symbol]?.candles ?? []).map(item => item.date)))].sort()
+  if (!dates.length) return null
+  const lines = visibleCandles.value.flatMap(symbol => {
+    const candles = (series[symbol]?.candles ?? []).filter(item => Number.isFinite(item.close) && item.close > 0)
+    if (!candles.length) return []
+    const baseline = candles[0]!.close
+    return [{ symbol, color: candleColors[(candleData.value?.symbols.indexOf(symbol) ?? 0) % candleColors.length],
+      values: candles.map(item => ({ date: item.date, close: item.close, change: (item.close / baseline - 1) * 100 })) }]
+  })
+  if (!lines.length) return null
+  const values = lines.flatMap(line => line.values.map(item => item.change))
+  const min = Math.min(...values), max = Math.max(...values)
+  const padding = Math.max((max - min) * .08, .5), bottom = min - padding, top = max + padding
+  const y = (value: number) => 20 + (top - value) / (top - bottom) * 260
+  const x = (day: string) => dates.length === 1 ? 480 : 60 + dates.indexOf(day) * 840 / (dates.length - 1)
+  return { dates, ticks: [top, (top + bottom) / 2, bottom], y,
+    lines: lines.map(line => ({ ...line, points: line.values.map(item => ({ ...item, x: x(item.date), y: y(item.change) })) })) }
+})
+let candleRequestId = 0
+async function refreshCandles() {
+  const requestId = ++candleRequestId
+  if (!strategyId.value) return
   try {
-    await request("login", {
-      credentials: { account: username.value.trim(), password: password.value },
-      idleLockEnabled: false,
-    });
-    password.value = "";
-    await initialize();
-  } catch (cause) {
-    loginError.value = cause instanceof Error ? cause.message : "服务连接失败";
-  } finally {
-    busy.value = false;
-    password.value = "";
-  }
+    const result = await fetchJson<CandleResponse>(`/api/strategies/${encodeURIComponent(strategyId.value)}/candles`)
+    if (requestId === candleRequestId) { candleData.value = result; candleError.value = '' }
+  } catch { if (requestId === candleRequestId) candleError.value = 'K线数据加载失败，请稍后重试。' }
 }
-async function logout() {
+function toggleSymbol(symbol: string) {
+  hiddenSymbols.value = hiddenSymbols.value.includes(symbol) ? hiddenSymbols.value.filter(item => item !== symbol) : [...hiddenSymbols.value, symbol]
+}
+const scheduledTask = computed(() => runtime.value?.scheduled_tasks?.find(task => task.instance_id === accountId.value))
+const taskLabel = (state: string) => ({ success: '成功', failed: '失败', running: '执行中' }[state] ?? state)
+const accounts = computed(() => strategies.value.find(config => config.id === strategyId.value)?.instances ?? [])
+const statusLabel = computed(() => {
+  const status = runtime.value
+  if (!status) return '状态未知'
+  if (status.state === 'disabled') return '策略已停用'
+  if (status.scheduler_error) return '调度异常'
+  if (status.health === 'trade_timeout') return '交易执行超时'
+  if (status.online) return status.state === 'running' ? '执行中' : '正常待命'
+  return { unknown: '尚无心跳', stopped: '已停止' }[status.state] ?? '心跳中断'
+})
+const formatMoney = (value: unknown) => value == null ? '—' : Number(value).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const formatTime = (value?: string) => value ? new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) : '—'
+const formatFillTime = (value?: string) => value ? new Date(value).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) : '—'
+const uptime = computed(() => runtime.value?.uptime_seconds == null ? '—' : `${Math.floor(runtime.value.uptime_seconds / 3600)} 小时 ${Math.floor(runtime.value.uptime_seconds / 60) % 60} 分钟 ${Math.floor(runtime.value.uptime_seconds) % 60} 秒`)
+let runtimeRequestId = 0
+async function refreshRuntime() {
+  const requestId = ++runtimeRequestId
+  if (!strategyId.value) return
   try {
-    await request("logout", { sessionId: status.value?.sessionId });
-    authenticated.value = false;
-    status.value = null;
-    funds.value = null;
-    positions.value = [];
-    orders.value = [];
-    navigate("/login");
-  } catch (cause) {
-    error.value = String(cause);
-  }
-}
-let refreshId = 0;
-async function refresh() {
-  if (!status.value?.sessionId) return;
-  const id = ++refreshId,
-    sessionId = status.value.sessionId;
-  loading.value = true;
-  error.value = "";
-  try {
-    const [cash, holdings] = await Promise.all([
-      request<Funds>("funds", { sessionId }),
-      request<{ positions: Position[] }>("positions", { sessionId }),
-    ]);
-    if (id === refreshId && authenticated.value) {
-      funds.value = cash;
-      positions.value = holdings.positions;
-    }
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : "持仓加载失败";
-  } finally {
-    if (id === refreshId) loading.value = false;
-  }
-}
-function sell(position: Position) {
-  side.value = "sell";
-  symbol.value = position.stockCode;
-  quantity.value = position.availableQuantity;
-  price.value = position.lastPrice || "";
-}
-async function loadOrders() {
-  ordersLoaded.value = false;
-  try {
-    const result = await request<{ orders: Order[] }>("orders", {
-      sessionId: status.value?.sessionId,
-      queryId: uuid(),
-    });
-    orders.value = result.orders;
-    ordersLoaded.value = true;
-  } catch (cause) {
-    error.value = String(cause);
-  }
-}
-function acknowledge() {
-  if (
-    !confirm(
-      "请确认已通过当日委托或券商客户端核对上一笔结果。允许新委托不会重发上一笔。",
-    )
-  )
-    return;
-  sessionStorage.removeItem("trading_pending_order");
-  uncertain.value = false;
-  pendingId.value = "";
-  receipt.value = "";
-}
-async function submit() {
-  if (!canSubmit.value || !status.value?.sessionId) return;
-  if (
-    !/^\d{6}$/.test(symbol.value) ||
-    !/^\d+(\.\d+)?$/.test(price.value) ||
-    !/[1-9]/.test(price.value) ||
-    !/^[1-9]\d{0,11}$/.test(quantity.value)
-  ) {
-    error.value = "请输入六位证券代码、正数限价和整数数量。";
-    return;
-  }
-  submitting.value = true;
-  error.value = "";
-  receipt.value = "";
-  const sessionId = status.value.sessionId,
-    stockCode = symbol.value,
-    orderSide = side.value,
-    orderPrice = price.value,
-    orderQuantity = quantity.value;
-  try {
-    const result = await request<{
-      selection: Selection | null;
-      message: string | null;
-    }>("orderAccounts", { sessionId, stockCode, queryId: uuid() });
-    if (!result.selection)
-      throw new Error(result.message || "未找到可用股东账户");
-    const selection = result.selection,
-      stockAccount =
-        orderSide === "buy"
-          ? selection.buyStockAccount
-          : selection.sellStockAccount;
-    const capacity = await request<{ maxQuantity: string }>("capacity", {
-      sessionId,
-      stockCode,
-      exchangeCode: selection.exchangeCode,
-      stockAccount,
-      side: orderSide,
-      price: orderPrice,
-      queryId: uuid(),
-    });
-    if (BigInt(orderQuantity) > BigInt(capacity.maxQuantity.split(".")[0]!))
-      throw new Error(
-        `超过当前可${orderSide === "buy" ? "买" : "卖"}数量：${capacity.maxQuantity}`,
-      );
-    if (
-      !confirm(
-        `确认${orderSide === "buy" ? "买入" : "卖出"} ${selection.stockName}（${stockCode}）？\n限价 ${orderPrice} 元，数量 ${orderQuantity} 份。`,
-      )
-    )
-      return;
-    const clientRequestId = uuid();
-    // Save before dispatch so a refresh cannot silently forget an in-flight order.
-    sessionStorage.setItem("trading_pending_order", clientRequestId);
-    pendingId.value = clientRequestId;
-    uncertain.value = true;
-    try {
-      const outcome = await request<{
-        outcome: string;
-        entrustNo: string | null;
-        message: string;
-      }>("submitOrder", {
-        sessionId,
-        clientRequestId,
-        stockCode,
-        exchangeCode: selection.exchangeCode,
-        stockAccount,
-        side: orderSide,
-        orderType: "limit",
-        price: orderPrice,
-        quantity: orderQuantity,
-        confirmed: true,
-      });
-      receipt.value =
-        outcome.outcome === "accepted"
-          ? `券商已受理，委托号 ${outcome.entrustNo}。受理不代表成交。`
-          : outcome.outcome === "rejected"
-            ? `委托被拒绝：${outcome.message}`
-            : "委托结果待确认，请先核对，勿重复提交。";
-      if (outcome.outcome !== "unknown") {
-        sessionStorage.removeItem("trading_pending_order");
-        uncertain.value = false;
-        pendingId.value = "";
-      }
-    } catch {
-      receipt.value =
-        "未取得确定回执，请核对当日委托或券商客户端，勿重复提交。";
-    }
-    await loadOrders();
-    await refresh();
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : "委托准备失败";
-  } finally {
-    submitting.value = false;
-  }
-}
-onMounted(async () => {
-  try {
-    await initialize();
+    const result = await fetchJson<Runtime>(`/api/runtime?strategy_id=${encodeURIComponent(strategyId.value)}${accountId.value ? `&instance_id=${encodeURIComponent(accountId.value)}` : ''}`)
+    if (requestId === runtimeRequestId) { runtime.value = result; runtimeError.value = '' }
   } catch {
-    authenticated.value = false;
-    navigate("/login");
-  } finally {
-    checking.value = false;
+    if (requestId === runtimeRequestId) { runtime.value = null; runtimeError.value = '监控接口无法连接，请检查 Web 服务。' }
   }
-});
+}
+let accountRequestId = 0, datesRequestId = 0, logRequestId = 0
+async function refreshAccount() {
+  const requestId = ++accountRequestId
+  account.value = null; valuations.value = []; comparison.value = null; fills.value = []; fillsError.value = ''; loadingFills.value = false; hasMoreFills.value = false
+  if (!accountId.value) return
+  void loadFills(requestId)
+  void fetchJson<Comparison>(`/api/accounts/${encodeURIComponent(accountId.value)}/return-comparison`)
+    .then(result => { if (requestId === accountRequestId) comparison.value = result })
+    .catch(() => { if (requestId === accountRequestId) comparison.value = null })
+  void fetchJson<Valuation[]>(`/api/accounts/${encodeURIComponent(accountId.value)}/valuations`)
+    .then(result => { if (requestId === accountRequestId) valuations.value = result })
+    .catch(cause => { if (requestId === accountRequestId) error.value = String(cause) })
+  try { const result = await fetchJson<Account>(`/api/accounts/${encodeURIComponent(accountId.value)}`); if (requestId === accountRequestId) account.value = result }
+  catch (cause) { if (requestId === accountRequestId) error.value = String(cause) }
+}
+async function loadFills(requestId = accountRequestId) {
+  if (!accountId.value || loadingFills.value) return
+  loadingFills.value = true; fillsError.value = ''
+  try {
+    const result = await fetchJson<{ items: Fill[]; has_more: boolean }>(`/api/accounts/${encodeURIComponent(accountId.value)}/fills?offset=${fills.value.length}`)
+    if (requestId === accountRequestId) { fills.value = [...fills.value, ...result.items]; hasMoreFills.value = result.has_more }
+  } catch { if (requestId === accountRequestId) fillsError.value = '操作记录加载失败，请重试。' }
+  finally { if (requestId === accountRequestId) loadingFills.value = false }
+}
+async function refreshDates() {
+  const requestId = ++datesRequestId
+  if (!strategyId.value) return
+  try {
+    const result = await fetchJson<string[]>(`/api/strategies/${encodeURIComponent(strategyId.value)}/logs`)
+    if (requestId !== datesRequestId) return
+    logDates.value = result
+    if (!result.length) {
+      ++logRequestId; selectedDay.value = ''; logText.value = ''; offset.value = 0; hasMore.value = false; loadingLog.value = false
+    } else if (!result.includes(selectedDay.value)) {
+      void loadLog(result[0]!)
+    }
+  }
+  catch (cause) { if (requestId === datesRequestId) error.value = String(cause) }
+}
+function scrollDates(direction: number) {
+  dateList.value?.scrollBy({ left: direction * dateList.value.clientWidth, behavior: 'smooth' })
+}
+async function loadLog(day: string, append = false) {
+  const requestId = ++logRequestId
+  selectedDay.value = day; loadingLog.value = true; error.value = ''
+  if (!append) { logText.value = ''; offset.value = 0; hasMore.value = false }
+  try {
+    const result = await fetchJson<{ content: string; next_offset: number; has_more: boolean }>(`/api/strategies/${encodeURIComponent(strategyId.value)}/logs/${day}?offset=${append ? offset.value : 0}`)
+    if (requestId !== logRequestId) return
+    logText.value = append ? logText.value + result.content : result.content
+    offset.value = result.next_offset; hasMore.value = result.has_more
+  } catch (cause) { if (requestId === logRequestId) error.value = String(cause) }
+  finally { if (requestId === logRequestId) loadingLog.value = false }
+}
+watch(strategyId, () => {
+  runtime.value = null; runtimeError.value = ''; void refreshRuntime()
+  ++logRequestId; selectedDay.value = ''; logText.value = ''; hasMore.value = false; loadingLog.value = false; logDates.value = []; error.value = ''
+  accountId.value = accounts.value[0]?.id ?? ''
+  void refreshDates()
+  candleData.value = null; hiddenSymbols.value = []; candleError.value = ''; void refreshCandles()
+})
+watch(accountId, () => { ++dailyRequestId; dailyDialog.value?.close(); runtime.value = null; void refreshRuntime(); void refreshAccount() })
+let timer: ReturnType<typeof setInterval> | undefined, candleTimer: ReturnType<typeof setInterval> | undefined
+onMounted(async () => {
+  timer = setInterval(refreshRuntime, 5000)
+  candleTimer = setInterval(refreshCandles, 30000)
+  try { strategies.value = await fetchJson<Strategy[]>('/api/strategies'); strategyId.value = strategies.value[0]?.id ?? '' }
+  catch (cause) { error.value = String(cause) }
+})
+onUnmounted(() => { clearInterval(timer); clearInterval(candleTimer); ++runtimeRequestId; ++logRequestId; ++accountRequestId; ++datesRequestId; ++candleRequestId })
+async function fetchJson<T>(path: string): Promise<T> {
+  const response = await fetch(path)
+  if (!response.ok) throw new Error(`请求失败（${response.status}）`)
+  return response.json()
+}
 </script>
 
 <template>
-  <main v-if="!authenticated" class="login-shell">
-    <div class="login-intro">
-      <p class="eyebrow">MARKET / TRADING</p>
-      <div class="brand-mark">↗</div>
-      <h1>我们终将<br />财富自由。</h1>
-      <p>保持耐心，尊重纪律。<br />把每一步走稳，让时间见证积累。</p>
-    </div>
-    <section class="login-card">
-      <p class="eyebrow">WELCOME BACK</p>
-      <h2>登录交易台</h2>
-      <p class="muted">使用国金证券账号与交易密码登录</p>
-      <p v-if="checking" role="status">正在检查登录状态…</p>
-      <form v-else @submit.prevent="login">
-        <label for="username"
-          >券商账号<input
-            id="username"
-            v-model="username"
-            autocomplete="username"
-            placeholder="请输入券商账号"
-            required
-            maxlength="256" /></label
-        ><label for="password"
-          >交易密码<input
-            id="password"
-            v-model="password"
-            type="password"
-            autocomplete="current-password"
-            placeholder="请输入密码"
-            required
-            maxlength="1024"
-        /></label>
-        <p v-if="loginError" class="error" role="alert">{{ loginError }}</p>
-        <button class="primary" :disabled="busy">
-          {{ busy ? "正在登录…" : "登录 →" }}
-        </button>
-      </form>
-      <p class="login-note">券商登录会话 · 8 小时有效</p>
+  <main>
+    <header><div><p class="eyebrow">MARKET TRADING BOT</p><h1>HY的量化交易监控室</h1></div><span class="badge" :class="{ online: runtime?.online }">{{ statusLabel }}</span></header>
+    <p v-if="runtimeError" class="error" role="alert">{{ runtimeError }}</p>
+    <section><h2>运行状况</h2><div class="metrics"><div><span>程序启动时间</span><strong>{{ formatTime(runtime?.started_at) }}</strong></div><div><span>本次运行时长</span><strong>{{ uptime }}</strong></div><div><span>最近心跳 · {{ runtime?.heartbeat_scope === 'task' ? '当前任务' : '调度服务' }}</span><strong>{{ formatTime(runtime?.heartbeat_at) }}</strong></div></div><p class="muted">时间均为北京时间。定时任务按交易日执行，待命表示调度服务运行，策略任务到点创建线程，执行完退出。</p><p v-if="runtime?.is_trading_day === false" class="muted">今日休市，不创建策略任务。</p><p v-else-if="runtime?.scheduler_enabled && runtime?.is_trading_day == null" class="muted">等待交易日确认，调度服务会按配置检查。</p><p v-if="runtime?.scheduler_error" class="error">日历加载异常：{{ runtime.scheduler_error }}</p><p v-if="runtime?.last_execution">最近任务：<span :class="{ error: !runtime.last_execution.success }">{{ runtime.last_execution.success ? '成功' : '失败' }}</span> · {{ formatTime(runtime.last_execution.finished_at) }} {{ runtime.last_execution.error }}</p></section>
+    <section><div class="section-title"><h2>策略与账户</h2><button @click="refreshAccount">刷新账户</button></div><div class="selectors"><label>策略<select v-model="strategyId"><option v-for="config in strategies" :key="config.id" :value="config.id">{{ config.id }}{{ config.enable ? '' : ' · 已停用' }}</option></select></label><label>账户<select v-model="accountId"><option v-for="item in accounts" :key="item.id" :value="item.id">{{ item.id }} · {{ item.mode }} · {{ item.enabled ? '已启用' : '已停用' }}</option></select></label></div>
+    <div v-if="scheduledTask"><p>当日计划执行：{{ scheduledTask.next_execution_at ? formatTime(scheduledTask.next_execution_at) : '暂无计划' }}</p><p v-if="scheduledTask.last_execution">最近调度：{{ formatTime(scheduledTask.last_execution.scheduled_at) }} · {{ taskLabel(scheduledTask.last_execution.state) }} {{ scheduledTask.last_execution.error }}</p></div>
+    <p v-if="!accountId" class="muted">暂无账户实例</p><p v-else-if="account && !account.initialized" class="muted">暂无账户记录，首次模拟调仓后显示。</p><template v-else-if="account?.initialized"><div class="metrics"><div><span>总资产</span><strong>¥ {{ formatMoney(overview?.equity) }}</strong></div><div><span>可用现金</span><strong>¥ {{ formatMoney(overview?.cash) }}</strong></div><div><span>持仓市值</span><strong>¥ {{ formatMoney(Number(overview?.equity) - Number(overview?.cash)) }}</strong></div><div><span>累计收益</span><strong>{{ account.initial_cash ? `${formatMoney((Number(overview?.equity) / Number(account.initial_cash) - 1) * 100)}%` : '—' }}</strong></div><div><span>今日收益 · 收盘估值</span><strong v-if="todayValuation" :class="{ gain: Number(todayValuation.daily_pnl) > 0, loss: Number(todayValuation.daily_pnl) < 0 }"><span class="pnl-arrow" v-if="Number(todayValuation.daily_pnl) !== 0" aria-hidden="true">{{ Number(todayValuation.daily_pnl) > 0 ? '▲' : '▼' }}</span>¥ {{ formatMoney(todayValuation.daily_pnl) }} <small v-if="todayValuation.daily_return_pct != null">({{ formatMoney(todayValuation.daily_return_pct) }}%)</small></strong><strong v-else>—</strong></div></div><p class="muted">今日收益基于当日收盘估值，估值完成后显示。</p><div class="return-chart"><div class="chart-heading"><h3>累计收益曲线</h3><span>基于每日收盘估值</span></div><template v-if="returnChart"><div class="chart-summary"><strong>{{ formatMoney(chartValues[chartValues.length - 1]?.cumulative_return_pct) }}%</strong><span>账户累计收益</span><span class="benchmark-label">沪深300ETF（510300）：{{ returnChart.points[returnChart.points.length - 1]?.benchmark_return_pct != null ? `${formatMoney(returnChart.points[returnChart.points.length - 1]?.benchmark_return_pct)}%` : '—' }}</span></div><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="账户与沪深300ETF累计收益率曲线"><line x1="4" y1="90" x2="96" y2="90" /><line x1="4" y1="50" x2="96" y2="50" /><line x1="4" y1="10" x2="96" y2="10" /><template v-for="(segment, index) in returnChart.account" :key="`a${index}`"><polyline v-if="segment.includes(' ')" :points="segment" /><circle v-else :cx="segment.split(',')[0]" :cy="segment.split(',')[1]" r="1.2" /></template><template v-for="(segment, index) in returnChart.benchmark" :key="`b${index}`"><polyline v-if="segment.includes(' ')" class="benchmark-line" :points="segment" /><circle v-else class="benchmark-point" :cx="segment.split(',')[0]" :cy="segment.split(',')[1]" r="1.2" /></template></svg><div class="chart-dates"><span>{{ returnChart.points[0]?.date }}</span><span>{{ returnChart.points[returnChart.points.length - 1]?.date }}</span></div><p class="muted">基准以 {{ comparison?.start_date ?? '账户首日' }} 收盘价为起点，使用不复权价格，不含分红；账户首日可能在盘中成交。<span v-if="!comparison || returnChart.points.some(point => point.benchmark_return_pct == null)">部分基准数据暂不可用，后台将自动补齐。</span></p></template><p v-else class="muted">暂无收盘估值数据</p></div><p class="muted">{{ latestValuation ? '最近收盘估值' : '最近调仓估值' }}：{{ overview?.as_of ? formatTime(overview.as_of) : overview?.date }}。资产并非实时行情估值。</p><table><thead><tr><th>持仓标的</th><th>数量</th></tr></thead><tbody><tr v-for="(position, symbol) in overview?.positions" :key="symbol"><td>{{ symbol }}</td><td>{{ position.quantity }}</td></tr></tbody></table><p v-if="!Object.keys(overview?.positions ?? {}).length" class="muted">当前空仓</p><div class="trade-history"><div class="trade-heading"><h3>操作记录</h3><span>模拟成交 · 按日期倒序</span></div><p v-if="fillsError" class="error">{{ fillsError }}</p><p v-if="loadingFills && !fills.length" class="muted">正在加载操作记录…</p><p v-else-if="!fills.length && !fillsError" class="muted">暂无成交记录</p><div v-if="fills.length" class="trade-table"><table><thead><tr><th>日期</th><th>时间</th><th>方向</th><th>标的</th><th>数量</th><th>成交价</th><th>成交金额</th><th>佣金</th></tr></thead><tbody><tr v-for="fill in fills" :key="fill.date + fill.fill_id"><td>{{ fill.date }}</td><td>{{ formatFillTime(fill.executed_at) }}</td><td><span class="trade-side" :class="fill.side">{{ fill.side === 'buy' ? '买入' : '卖出' }}</span></td><td>{{ fill.symbol }}</td><td>{{ fill.quantity.toLocaleString() }}</td><td>¥ {{ fill.price }}</td><td>¥ {{ formatMoney(fill.amount) }}</td><td>¥ {{ formatMoney(fill.commission) }}</td></tr></tbody></table></div><button v-if="hasMoreFills || (fillsError && !fills.length)" class="load-fills" :disabled="loadingFills" @click="loadFills()">{{ loadingFills ? '加载中…' : fillsError ? '重试' : '加载更多' }}</button><div class="daily-results-action"><button @click="openDailyResults">查看每日交易结果表</button></div></div></template></section>
+    <dialog ref="dailyDialog" class="daily-dialog" aria-labelledby="daily-title"><div class="section-title"><h2 id="daily-title">每日交易结果 · {{ dailyAccount }}</h2><button @click="dailyDialog?.close()">关闭</button></div><p class="muted">按日期倒序显示账户的交易结果与估值记录。</p><p v-if="dailyLoading" class="muted">正在加载…</p><p v-else-if="dailyError" class="error">{{ dailyError }} <button @click="openDailyResults">重试</button></p><p v-else-if="!dailyResults.length" class="muted">暂无每日结果记录</p><div v-else class="daily-table"><table><thead><tr><th>日期</th><th>交易结果</th><th>估值结果</th><th>估值状态</th><th>估值错误</th><th>更新时间</th></tr></thead><tbody><tr v-for="row in dailyResults" :key="row.day"><td>{{ row.day }}</td><td><details v-if="row.execution_payload"><summary>查看交易结果</summary><pre>{{ prettyPayload(row.execution_payload) }}</pre></details><span v-else>—</span></td><td><details v-if="row.valuation_payload"><summary>查看估值结果</summary><pre>{{ prettyPayload(row.valuation_payload) }}</pre></details><span v-else>—</span></td><td>{{ row.valuation_status }}</td><td>{{ row.valuation_error || '—' }}</td><td>{{ row.updated_at ? formatTime(row.updated_at) : '—' }}</td></tr></tbody></table></div></dialog>
+    <section class="candles-section">
+      <div class="candle-heading"><div><h2>策略标的</h2><p class="muted">最近 90 个自然日 · 前复权收盘价 · 相对首个收盘价涨跌幅</p></div><div class="candle-legend" aria-label="选择显示的标的"><button v-for="(symbol, index) in candleData?.symbols ?? []" :key="symbol" :class="{ mutedSymbol: hiddenSymbols.includes(symbol) }" :aria-pressed="!hiddenSymbols.includes(symbol)" @click="toggleSymbol(symbol)"><i :style="{ background: candleColors[index % candleColors.length] }"></i>{{ symbol }}</button></div></div>
+      <p v-if="candleError" class="error">{{ candleError }}</p>
+      <p v-for="symbol in candleData?.symbols ?? []" :key="symbol" v-show="candleData?.series[symbol]?.error" class="muted">{{ symbol }} 更新失败，{{ candleData?.series[symbol]?.updated_at ? `显示上次成功数据（${formatTime(candleData.series[symbol]?.updated_at ?? undefined)}）` : '暂无数据' }}。</p>
+      <div v-if="candleChart" class="candle-plot"><svg viewBox="0 0 920 320" role="img" aria-label="策略标的收盘价相对涨跌幅走势"><g v-for="(tick, index) in candleChart.ticks" :key="index"><line x1="60" x2="900" :y1="20 + index * 130" :y2="20 + index * 130" class="candle-grid" /><text x="52" :y="24 + index * 130" text-anchor="end" class="candle-axis">{{ tick.toFixed(2) }}%</text></g><g v-for="line in candleChart.lines" :key="line.symbol"><polyline :points="line.points.map(point => `${point.x},${point.y}`).join(' ')" fill="none" :stroke="line.color" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" /><circle v-for="point in line.points" :key="point.date" :cx="point.x" :cy="point.y" r="5" fill="transparent"><title>{{ line.symbol }} · {{ point.date }} 收盘价 {{ point.close }} · 涨跌幅 {{ point.change.toFixed(2) }}%</title></circle></g><text x="60" y="307" class="candle-axis">{{ candleChart.dates[0] }}</text><text x="900" y="307" text-anchor="end" class="candle-axis">{{ candleChart.dates[candleChart.dates.length - 1] }}</text></svg></div>
+      <p v-else class="muted">{{ candleData ? (visibleCandles.length ? 'K线数据准备中或暂无数据。' : '请选择要显示的标的。') : '正在加载K线数据…' }}</p>
+      <p class="muted">各标的以窗口内首个有效收盘价为基准；点击名称切换显示，鼠标悬停曲线查看实际收盘价。</p>
     </section>
-  </main>
-  <main v-else class="workspace">
-    <header>
-      <div class="brand">
-        <span class="brand-icon">↗</span>
-        <div>
-          <p class="eyebrow">MARKET / TRADING</p>
-          <h1>我的交易台</h1>
-        </div>
-      </div>
-      <button @click="logout">退出登录</button>
-    </header>
-    <div class="account-bar">
-      <span class="badge">国金证券 · {{ status?.accountMasked }}</span
-      ><span class="muted">{{
-        status?.allowWrites ? "交易已启用" : "当前仅可查询"
-      }}</span>
-    </div>
-    <p v-if="error" class="error" role="alert">{{ error }}</p>
-    <div class="trading-layout">
-      <section class="asset-card">
-        <div class="asset-main">
-          <p class="eyebrow">ACCOUNT OVERVIEW</p>
-          <p class="asset-label">账户总资产（元）</p>
-          <strong class="total">{{ money(funds?.totalAssets) }}</strong>
-        </div>
-        <div class="asset-details">
-          <div>
-            <span>可用资金</span
-            ><strong>{{ money(funds?.availableCash) }}</strong>
-          </div>
-          <div>
-            <span>持仓市值</span
-            ><strong>{{ money(funds?.marketValue) }}</strong>
-          </div>
-        </div>
-        <p class="snapshot">券商资金与持仓快照 · 点击刷新更新</p>
-      </section>
-      <section class="holdings">
-        <div class="section-title">
-          <h2>
-            我的持仓 <span class="count">{{ positions.length }}</span>
-          </h2>
-          <button :disabled="loading" @click="refresh">
-            {{ loading ? "刷新中…" : "刷新" }}
-          </button>
-        </div>
-        <div v-if="loading" class="empty" role="status">正在加载持仓…</div>
-        <div v-else-if="!positions.length" class="empty">
-          <span class="empty-icon">▤</span><strong>当前暂无持仓</strong>
-          <p>持仓以券商查询结果为准</p>
-        </div>
-        <div v-else class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>证券代码</th>
-                <th>持有份额</th>
-                <th>可卖份额</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr
-                v-for="position in positions"
-                :key="`${position.stockCode}-${position.stockName}`"
-              >
-                <td class="security">
-                  {{ position.stockName
-                  }}<small class="stock-code">{{ position.stockCode }}</small>
-                </td>
-                <td>{{ position.quantity }}</td>
-                <td>{{ position.availableQuantity }}</td>
-                <td>
-                  <button class="text-button" @click="sell(position)">
-                    卖出
-                  </button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-      <section class="order-card">
-        <div class="section-title">
-          <h2>买卖委托</h2>
-          <span class="order-type">限价委托</span>
-        </div>
-        <div class="side-tabs" role="group" aria-label="买卖方向">
-          <button
-            :class="{ active: side === 'buy' }"
-            :aria-pressed="side === 'buy'"
-            @click="side = 'buy'"
-          >
-            买入</button
-          ><button
-            :class="{ active: side === 'sell', selling: side === 'sell' }"
-            :aria-pressed="side === 'sell'"
-            @click="side = 'sell'"
-          >
-            卖出
-          </button>
-        </div>
-        <form @submit.prevent="submit">
-          <fieldset :disabled="submitting">
-            <label for="symbol"
-              >证券代码<input
-                id="symbol"
-                v-model="symbol"
-                placeholder="例如 518880"
-                autocomplete="off"
-                pattern="[0-9]{6}"
-                maxlength="6"
-                required /></label
-            ><label for="price"
-              >限价（元）<input
-                id="price"
-                v-model="price"
-                inputmode="decimal"
-                placeholder="请输入委托价格"
-                required /></label
-            ><label for="quantity"
-              >委托数量（份）<input
-                id="quantity"
-                v-model="quantity"
-                inputmode="numeric"
-                pattern="[1-9][0-9]*"
-                required
-            /></label>
-            <div class="order-info">
-              <span>当前账户</span><strong>{{ status?.accountMasked }}</strong>
-            </div>
-            <p v-if="!status?.allowWrites" class="pending-note">
-              当前服务未开启交易权限，可查询资金和持仓。
-            </p>
-            <p v-if="receipt" class="pending-note" role="status">
-              {{ receipt }}
-            </p>
-            <p v-if="pendingId" class="muted">请求编号：{{ pendingId }}</p>
-            <button class="primary" :disabled="!canSubmit">
-              {{
-                submitting
-                  ? "正在处理…"
-                  : side === "buy"
-                    ? "买入 · 确认委托"
-                    : "卖出 · 确认委托"
-              }}
-            </button>
-          </fieldset>
-        </form>
-        <div class="order-actions">
-          <button @click="loadOrders">查询当日委托</button
-          ><button
-            v-if="uncertain && ordersLoaded"
-            :disabled="submitting"
-            @click="acknowledge"
-          >
-            已核对，允许新委托
-          </button>
-        </div>
-        <div v-if="ordersLoaded" class="table-wrap">
-          <p v-if="!orders.length" class="muted">
-            暂无当日委托。结果不确定时，请同时到券商客户端核对。
-          </p>
-          <table v-else>
-            <thead>
-              <tr>
-                <th>委托号 / 证券</th>
-                <th>方向 / 数量</th>
-                <th>成交数量</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="order in orders" :key="order.entrustNo">
-                <td>
-                  {{ order.entrustNo
-                  }}<small class="stock-code">{{ order.stockCode }}</small>
-                </td>
-                <td>
-                  {{ order.side === "buy" ? "买" : "卖" }} {{ order.quantity }}
-                </td>
-                <td>{{ order.filledQuantity }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-    </div>
-    <footer>持仓查看 · 买入 · 卖出</footer>
+    <section><div class="section-title"><h2>策略日志</h2><button :disabled="!strategyId" @click="refreshDates">刷新日期</button></div><p class="muted">按日期倒序排列，点击加载。日志按策略归档，可能包含多个账户。</p><div class="logs"><div class="date-navigation" v-if="logDates.length"><button aria-label="向左翻看日期" @click="scrollDates(-1)">‹</button><nav ref="dateList" aria-label="日志日期"><button v-for="day in logDates" :key="day" :class="{ active: day === selectedDay }" :aria-pressed="day === selectedDay" @click="loadLog(day)">{{ day }}</button></nav><button aria-label="向右翻看日期" @click="scrollDates(1)">›</button></div><p v-else class="muted">暂无日志</p><div class="log-body"><div v-if="selectedDay" class="section-title"><button class="refresh-log" :disabled="loadingLog" @click="loadLog(selectedDay)">刷新日志</button></div><pre>{{ logText || (loadingLog ? '加载中…' : selectedDay ? '当天日志为空' : '暂无日志可查看') }}</pre><button v-if="hasMore" :disabled="loadingLog" @click="loadLog(selectedDay, true)">{{ loadingLog ? '加载中…' : '加载更多' }}</button></div></div></section>
+    <p v-if="error" class="error" role="alert">{{ error }}</p><footer>只读监控 · 不提供交易操作</footer>
   </main>
 </template>

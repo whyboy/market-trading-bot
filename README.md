@@ -413,3 +413,11 @@ npm run build --prefix frontend
 ## 国金证券交易网关
 
 `trading-gateway/` 是独立 Node.js HTTP 服务，保留券商交易核心，移除原 Electron / React 桌面层。网页直接接入该服务；Python 也可通过 `TradingGatewayClient` 单独调用，但当前模拟策略未接入实盘。接口与开发说明见 [交易网关文档](trading-gateway/README.md)。
+
+### 页面入口
+
+- `/`：原有只读监控页面，无需登录，通过 `/api/*` 读取 Python 监控接口。
+- `/login`：居中放大的交易登录卡片。
+- `/trading`：登录后的券商交易台，通过 `/browser/*` 直连 Node.js 网关。
+
+监控和交易页面按路径分别加载组件与样式，登录和退出均不会替换监控首页。
