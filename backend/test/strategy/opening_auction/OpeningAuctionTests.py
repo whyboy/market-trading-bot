@@ -140,7 +140,6 @@ class OpeningAuctionTests(unittest.TestCase):
         self.service.retry_opening_auction()
         record = self.service.repository.list_runs()[0]
         self.assertEqual(record['status'], 'success')
-        self.assertEqual(record['attempts'], 2)
         self.service.retry_opening_auction()
         self.assertEqual(self.provider.collect_opening_auction.call_count, 2)
 

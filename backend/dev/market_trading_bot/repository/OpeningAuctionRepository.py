@@ -17,7 +17,7 @@ class OpeningAuctionRepository:
             id INTEGER PRIMARY KEY, kind TEXT NOT NULL, trade_date TEXT NOT NULL,
             status TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', started_at TEXT NOT NULL,
             finished_at TEXT, source_evening_summary_id INTEGER, payload TEXT, result TEXT,
-            attempts INTEGER NOT NULL DEFAULT 1, UNIQUE(kind, trade_date))''')
+            UNIQUE(kind, trade_date))''')
         return connection
 
     @staticmethod
@@ -38,7 +38,7 @@ class OpeningAuctionRepository:
             if row:
                 if not retry or row['status'] != 'data_not_ready':
                     return None
-                connection.execute("UPDATE runs SET status='running', reason='', started_at=?, finished_at=NULL, attempts=attempts+1 WHERE id=?",
+                connection.execute("UPDATE runs SET status='running', reason='', started_at=?, finished_at=NULL WHERE id=?",
                                    (started_at, row['id']))
                 return row['id']
             return connection.execute("INSERT INTO runs(kind,trade_date,status,started_at) VALUES (?,?,'running',?)",
