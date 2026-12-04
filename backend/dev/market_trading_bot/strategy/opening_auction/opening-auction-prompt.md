@@ -1,194 +1,67 @@
-# 开盘集合竞价研究框架
+# MCP 使用说明
 
-状态：已完成接入验收和两阶段运行框架。已接入23:00行情采集、09:25竞价分析调度、SQLite执行记录、只读API及 `/opening-auction` 页面。复盘与选股规则仍为待实现接口；未实现自动交易。
+本文暂时只记录同花顺金融数据 MCP 的接入方式和功能范围；具体开盘集合竞价策略后续补充。
 
-## 目标与范围
+## 接入方式
 
-第一阶段建设独立的晚间复盘模块：在北京时间（`Asia/Shanghai`）每天 23:00 对当日 A 股行情做有数字依据、可追溯的总结，为后续开盘集合竞价策略研究积累数据。
+使用 Streamable HTTP，通过请求头 `X-api-key` 鉴权。项目从环境变量 `HITHINK_FINANCE_API_KEY` 读取密钥，适配器为同目录下的 `FuyaoMcpClient.py`。
 
-复盘回答三个问题：今天市场发生了什么；相较昨日和近期，短线情绪及题材结构如何变化；下一交易日哪些现象需要继续观察、哪些条件会否定当前判断。
+| 服务地址 | 用途 |
+|---|---|
+| `https://fuyao.aicubes.cn/mcp/a-share` | A 股行情、财务、竞价及特色数据 |
+| `https://fuyao.aicubes.cn/mcp/a-share-index` | 指数行情、目录和成分股 |
+| `https://fuyao.aicubes.cn/mcp/meta` | 标的检索和代码表 |
 
-本阶段不自动下单，不连接券商交易网关，也不以收盘涨停状态推断盘中一定可以买到。后续交易策略的买入、卖出、风控和成交模拟需要另行设计与验证。
+调用顺序：建立会话 → `initialize` → `tools/list` 获取工具及参数定义 → `tools/call` 查询数据。工具是否可用以当前会话清单和账号权限为准，初始化成功不代表数据调用已通过鉴权。
 
-## 数据源与接入方式
+项目已声明 MCP SDK 依赖，可在项目根目录按以下方式采集晚间数据：
 
-使用同花顺金融数据 MCP。MCP 与 REST 是同一服务能力的不同入口，不是两个独立数据源；同源交叉检查能发现字段问题，不能代替独立准确性验证。
+```bash
+PYTHONPATH=backend/dev python - <<'PY'
+from datetime import date
+from market_trading_bot.strategy.opening_auction.FuyaoMcpClient import FuyaoMcpClient
 
-| 服务 | MCP 地址 | 用途 |
-|---|---|---|
-| A 股 | `https://fuyao.aicubes.cn/mcp/a-share` | 行情、交易日历、涨跌停、炸板、连板、龙虎榜等 |
-| 指数 | `https://fuyao.aicubes.cn/mcp/a-share-index` | 宽基指数、同花顺行业与概念数据，以实时工具清单为准 |
-| 元信息 | `https://fuyao.aicubes.cn/mcp/meta` | 标的检索与代码表 |
+client = FuyaoMcpClient()
+if not client.is_configured():
+    raise RuntimeError('请先在运行环境配置 HITHINK_FINANCE_API_KEY')
 
-采用 MCP `initialize`、初始化通知、`tools/list`、`tools/call` 流程，使用请求头 `X-api-key` 鉴权。调度运行时固定必要工具及参数，只有通过本地白名单校验的调用才能执行；不把凭据交给模型或放进提示词。
-
-启动时重新发现工具并校验 schema。文档可能领先于线上服务，不能仅凭文档中的工具名调用，也不能把未注册的工具记为“数据为空”。
-
-## 2026-12-04 实测记录
-
-测试约在北京时间 22:20 进行，显式指定已完成交易日 `2026-12-04`。池类日期使用上海时区零点毫秒戳 `1796313600000`，没有依赖服务端默认日期。
-
-| 项目 | 实测结果 | 已验证边界 |
-|---|---|---|
-| A 股 MCP 初始化与工具发现 | 成功，21 个工具 | 仅代表该次工具清单 |
-| 交易日历 | `code=0` | 能识别目标交易日 |
-| 贵州茅台 `600519.SH` 行情 | `code=0`，返回 1 条 | 字段与数值可读取，未独立核对行情准确性 |
-| 涨停池 | 39 条、39 个唯一代码，分页总数 39 | 返回全部 1 页，无重复 |
-| 跌停池 | 62 条、62 个唯一代码，分页总数 62 | 返回全部 1 页，无重复 |
-| 炸板池 | 27 条、27 个唯一代码，分页总数 27 | 返回全部 1 页，无重复 |
-| 连板天梯 | 返回近 30 个交易日 | 可读取日期及梯队；未核对所有历史股票 |
-| 指数 MCP 初始化与工具发现 | 成功，4 个工具 | 未证明所有文档中的指数能力均已上线 |
-| 上证、深证成指、创业板指 | `code=0`，返回 3 条 | 代码匹配请求 |
-| 元信息 MCP 初始化与工具发现 | 成功，2 个工具 | 本次未继续调用实际检索 |
-| 涨停汇总统计工具 | 未出现在 A 股工具清单 | 不依赖其可用性 |
-
-涨停池样本确认具有 `limit_up_reason`、`continue_day_cnt`、`continue_day_text`、`limit_up_time`、`seal_money`、`max_seal_money`、`open_times`。炸板池样本具有首次与最后封板时间、开板次数、换手率和成交额。
-
-这些数字只表示该日期、该服务股票池的返回结果，不等同于经过独立核实的全市场统计。本次没有核对 ST、新股、不同交易板块的统计口径，也没有验证多页、历史日池、龙虎榜和集合竞价的实际查询。
-
-测试中未提供 Key 时，初始化与工具发现仍能成功；实际数据调用返回 `code=2003`、`Missing X-api-key`。因此“连上 MCP”不能视为鉴权成功。带 Key 的上述业务调用成功后，才确认了对应权限。
-
-Python MCP SDK 在校验未鉴权响应时，还曾因 `data=null` 与服务声明的输出 schema 不一致而报错；检查原始 MCP 响应才能看见实际鉴权错误。实现时需分开处理传输、JSON-RPC、工具错误和业务 `code`，不能把此类错误误判为无行情。
-
-## 数据采集清单
-
-| 数据 | 当前已知工具 | 复盘用途 |
-|---|---|---|
-| 交易日历 | `get_a_share_calendar_trading_days` | 判断休市及上一交易日 |
-| A 股快照 | `get_a_share_prices_snapshot` | 涨跌分布、成交额、标的收盘状态 |
-| 历史日线 | `get_a_share_prices_historical` | 历史对比、昨日强势股次日表现 |
-| 涨停池 | `get_a_share_special_data_limit_up_pool` | 封板股票及连板、原因、开板、封单信息 |
-| 跌停池 | `get_a_share_special_data_limit_down_pool` | 亏钱效应与极端下跌 |
-| 炸板池 | `get_a_share_special_data_limit_break_pool` | 触板后未封住的股票及开板信息 |
-| 连板天梯 | `get_a_share_special_data_limit_up_ladder` | 近期高度与梯队观察 |
-| 龙虎榜 | `get_a_share_special_data_dragon_tiger_list` | 披露的席位及交易结构；待实测 |
-| 个股异动原因 | `get_a_share_special_data_anomaly_analysis_stock` | 来源归因材料；待实测 |
-| 指数行情 | `get_a_share_index_prices_snapshot` | 主要指数当日表现 |
-| 标的检索 | `get_meta_tickers_search` | 代码与名称解析；待实测 |
-
-全市场快照、股票池必须完整翻页，按代码去重并核对总数。单股快照成功不代表全市场抓取已验收。股票名称、ST/新股属性、换手率等不保证所有接口都包含，需要跨接口补充或保留缺失。
-
-## 指标口径
-
-程序计算指标，模型根据结果撰写解释。建议先保留原始指标向量和历史分位，不急于用任意权重合成一个“市场情绪分数”。
-
-- **市场广度**：上涨、下跌、平盘和不可判定分别计数，记录标的范围、停牌与异常处理规则；不能将缺行情记为平盘。
-- **涨跌停与炸板**：至少提供服务原始口径和研究口径（如剔除 ST、未开板新股）。不同板块分别统计，不能按统一 10% 阈值识别所有涨停。
-- **封板率**：仅当确认涨停池 U 与炸板池 B 的范围一致、覆盖完整且状态可对应时，以去重代码集合计算 `|U| / |U ∪ B|`；否则不计算。称为“本地池口径封板率”，不冒充官方指标。分母为零时返回空值。
-- **晋级率**：追踪上一交易日明确股票名单中，今天满足指定晋级条件的比例；缺少今日数据需单列。不能简单用今天二板数除以昨天首板数。区分连续涨停与“5天4板”等非连续描述。
-- **昨日涨停股反馈**：基于上一交易日完整涨停名单，统计次日涨跌分布、中位数、继续涨停及跌停情况；不能只分析次日仍留在涨停池的股票。
-- **题材强弱**：结合板块涨幅、涨停集中度、梯队和持续性。保存当日成分及个股映射；多题材股票不能无说明重复计入市场总数。
-- **封单数据**：注明它是特定采集时刻的返回值，不能将收盘封单额解读成盘中任何时点的排队位置或成交概率。
-
-## 每晚复盘报告
-
-报告固定包含以下内容，所有数值应能追溯到采集批次及算法版本。
-
-1. **报告元信息**：报告日期、实际交易日、时区、采集时段、数据截止时间、完整性状态。
-2. **市场整体**：指数、成交额、涨跌分布，与昨日及近期基准比较。
-3. **短线情绪**：涨跌停、炸板、封板率、梯队及昨日涨停反馈。
-4. **题材结构**：强弱变化、代表股票、梯队分布及可验证依据。
-5. **个股与梯队观察**：首板、连续涨停、高位分歧、炸板情况；缺数据单列。
-6. **事件与龙虎榜**：区分数据源陈述和模型解释，注明发布时间与披露时间。
-7. **下一交易日观察条件**：列出支持与否定当前判断的可观察条件，不输出未经验证的确定性买卖结论。
-8. **限制与缺项**：哪些数据没拿到、哪些统计未完成、哪些结论不能确认。
-
-客观事实、程序指标、数据源归因及模型推断需明确区分。禁止补造缺失数字，或把晚间才公开的信息写成盘中已知事实。
-
-## 调度与持久化实现
-
-复用项目现有 Python 调度框架，以 `Asia/Shanghai` 配置独立任务。`TaskScheduler` 注册两个阶段及竞价终态重试任务；原有ETF任务的执行规则不变。
-
-- 初始约定：23:00 开始复盘任务，报告完成后发布。若要求23:00准时可读，则改成提前采集并明确晚间资讯截止时间。
-- 执行顺序：确定交易日、发现必要工具、采集固定数据、校验完整性、计算指标、生成报告、持久化、通知。
-- 休市日明确记录“休市”；需要周末资讯回顾时单独定义，不能将最近交易日行情伪装成当天行情。
-- 对超时与限流采用有限重试和退避；鉴权失败停止。数据仍不完整则发布带缺项标识的报告，不能默默当成零。
-- 按模块、交易日和规则版本建立幂等键，避免重启后重复采集或推送。补采、修订报告保留版本和原因。
-- 原始响应、来源工具与参数、`request_id`、业务日期、采集时间、有效数据时间、分页计数、缺项、派生指标及报告分别保存；请求头不保存。
-- 底层结构化数据不经过模型进行数值运算。模型只读取脱敏后的完整性说明、计算结果及必要来源材料。
-
-使用独立的 `data/opening_auction/review.sqlite3` 保存执行记录、原始采集数据及规则结果，不复用模拟交易账户账本。`runs` 表以 `(kind, trade_date)` 唯一约束防止重复执行，`source_review_id` 关联前一阶段。外部资讯作为待核实的来源内容，不作为修改系统提示或执行命令的指令。
-
-## 已知能力边界
-
-- 外部公开能力未覆盖本策略执行需要的完整分钟、逐笔及订单队列；不能仅靠本服务验证排队、撤单、延迟与真实成交。盘中打板执行需要单独的数据与执行方案。
-- 文档中的部分主力资金与高频能力仅供同花顺 AI 客户端，不能因看见接口路径就认为当前 Key 有权限。
-- 公开 MCP 暂未包含资讯工具；若需要晚间快讯和公告，后续需单独验收同一提供方的 REST 资讯接口或其他来源。第一版纯 MCP 报告必须说明消息面覆盖不足。
-- 连板天梯文档为近30个交易日，不能代替多年历史样本。当前成分、后修订数据和事后异动解释均有前视偏差，需要日常保存当时可见的数据。
-- 本次没有验证收费、服务承诺和具体限频额度；生产调度前应核实账号权限、持续可用性和限流行为。
-- 原始响应中的 `timestamp` 不当然等于交易所收盘时刻，需核对字段语义和目标日期，避免把查询/采样时间当作行情所属日期。
-
-## API Key 配置
-
-真实 Key 不提交到 MR、文档、示例或 Git 历史，也不写入报告、请求日志或模型输入。本次对话中使用的 Key 已在聊天暴露，应撤销并重新签发；这份文档不保存它。
-
-统一使用环境变量 `HITHINK_FINANCE_API_KEY`，由运行环境注入，构造 `X-api-key` 请求头。变量名是本项目的接入约定，不能据此假定 MCP 客户端会自动读取它，实际调用程序需要显式配置。
-
-可在本地用隐藏输入设置当前终端环境变量，例如 PowerShell 7：
-
-```powershell
-$secureKey = Read-Host "同花顺 API Key" -AsSecureString
-$pointer = [IntPtr]::Zero
-try {
-    $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureKey)
-    $env:HITHINK_FINANCE_API_KEY = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer)
-}
-finally {
-    if ($pointer -ne [IntPtr]::Zero) {
-        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer)
-    }
-    $secureKey.Dispose()
-}
+# 替换为需要查询的已完成交易日。
+data = client.collect_review(date(2026, 12, 4))
+print(data['trade_date'])
+print({name: source.get('count') for name, source in data['sources'].items()})
+PY
 ```
 
-这只设置当前终端及之后启动的子进程，不会自动传入服务器、现有进程或 Docker 容器。Compose 已将此变量显式传给 `trading` 容器；更新宿主机变量后仍需重新创建容器。宿主机可使用受权限保护、Git 忽略的私密配置文件或部署密钥管理服务；不要将真实 Key 写入策略文件或提交到 Git。
+密钥由运行环境注入，不写入示例。Compose 已向 `trading` 容器传入该变量；更新变量后需重新创建容器。
 
-## 后续验收顺序
+## 当前功能范围
 
-1. 换新 Key，通过隐藏输入或部署环境配置；验证必要工具与业务权限。
-2. 选多个最近交易日，核对完整股票池、多页和历史日数据，以及 ST/新股/板块范围；与同花顺客户端独立核对。
-3. 补验全市场快照、历史行情、龙虎榜、个股归因、板块及候选资讯接口；记录不可用能力。
-4. 生成一份固定格式复盘样稿，人工核对统计口径与每条事实。
-5. 验收已实现的两阶段调度和落库框架，接入讨论后的规则与报告模板；推送仍待实现。
-6. 在明确买卖规则、成交假设和前视偏差约束后，另行开发及验证开盘集合竞价交易策略。
+以下按[官方 MCP 文档](https://fuyao.aicubes.cn/llms-full.txt)整理，表示服务公布的能力，不代表本项目已经接入或逐项实测。
 
-## 官方资料
+| 数据类别 | 可查询内容 |
+|---|---|
+| 标的与日历 | 代码/名称检索、标的列表、交易日历 |
+| A 股行情 | 快照、历史 K 线及批量历史查询、估值、复权因子 |
+| 财务 | 三大报表及批量查询、财务指标 |
+| 集合竞价 | 竞价快照、短线竞价基准、竞价机会及可选日期 |
+| 涨跌停 | 涨停池、跌停池、炸板池、连板天梯、涨停汇总 |
+| 龙虎榜与异动 | 龙虎榜、机构与营业部相关数据、个股异动原因、重点监控 |
+| 热度与新股 | 热股榜、历史排名与趋势、飙升榜、新股日历 |
+| 指数与板块 | 指数目录、成分股、个股关联板块、指数快照和历史行情 |
 
-- [开发工具概览](https://fuyao.aicubes.cn/docs/developer-tools/overview/)
-- [完整接口文档](https://fuyao.aicubes.cn/llms-full.txt)
-- [MCP 服务与工具](https://fuyao.aicubes.cn/docs/mcp/overview/)
-- [涨跌停与炸板数据](https://fuyao.aicubes.cn/docs/api-reference/limit-up-data/)
-- [涨停统计口径](https://fuyao.aicubes.cn/docs/api-reference/limit-up-statistics/)
-- [指数与成分股](https://fuyao.aicubes.cn/docs/api-reference/a-share-index/)
-- [高频能力边界](https://fuyao.aicubes.cn/docs/api-reference/high-frequency/)
-- [快讯接口](https://fuyao.aicubes.cn/docs/api-reference/news-flash/)
+官方另有期货、基金 MCP 服务，详见[工具清单](https://fuyao.aicubes.cn/docs/mcp/overview/)；本项目暂未接入。资讯和港股新股当前通过 REST 提供，不列为公开 MCP 能力。
 
-## 运行框架与页面
+## 本项目已接入的调用
 
-页面地址为 `/opening-auction`，提供阶段计划、数据源配置状态、历史记录、交易日筛选、执行详情及原始采集数据。页面每15秒读取一次，无公开写入或下单入口。
+| 适配器方法 | 实际使用的 MCP 工具 |
+|---|---|
+| `collect_review(day)` | `get_a_share_special_data_limit_up_pool`、`get_a_share_special_data_limit_down_pool`、`get_a_share_special_data_limit_break_pool`、`get_a_share_special_data_limit_up_ladder` |
+| `collect_auction(day, symbols)` | `get_a_share_auction_snapshot` |
 
-- `GET /api/opening-auction/status`：时区、配置状态、规则版本及下一次执行时间。
-- `GET /api/opening-auction/runs?day=YYYY-MM-DD&limit=30`：最近执行记录，可按交易日筛选，最多100条；不返回原始payload。
-- `GET /api/opening-auction/runs/{review|selection}/{YYYY-MM-DD}`：某阶段当日详情及采集数据。
+晚间采集校验股票池分页总数及代码唯一性；竞价采集按最多100个代码分批，请求 `stage=final`，仅在返回终态就绪且标的完整时标记 `ready=True`。`day` 用于竞价采集结果的日期标记，不作为历史竞价查询参数。
 
-全局配置 `opening_auction` 默认启用，包含 `review_time=23:00`、`selection_time=09:25`、`selection_deadline=09:30`。设置 `enabled=false` 后重启可停用。
+返回值同时保留工具名、请求参数和 `request_id`；业务响应须满足 `code=0`，不能只根据 HTTP 成功判断数据可用。当前适配器仅连接 A 股服务。
 
-### 两阶段行为
+## 开盘集合竞价策略
 
-晚间任务使用明确交易日期，采集涨停、跌停、炸板全量分页及连板天梯，保存源参数和request_id。`OpeningAuctionStrategy.review()` 未定义时，记录 `awaiting_rules`，不生成报告或观察名单。
-
-晨间任务严格关联上一交易日的成功复盘，例如周五对应周一。前序复盘不存在或未形成规则结果则记录 `blocked`，不会从更早的复盘或原始股票池自行猜测观察名单。规则未来通过复盘结果中的 `watch_symbols` 提供竞价采集范围，不默认将涨停股全部作为候选。
-
-竞价按最多100个代码分批请求 `stage=final`，要求 `data_status=ready`、`auction_phase=final` 且返回代码完整。未就绪记录 `data_not_ready`，每20秒在截止时间前补取；超过09:30则记为 `missed`，不补采开盘行情。`timestamp` 是接口组装时间，仅保留用于追溯，不宣称它证明了行情日期。
-
-复盘结果契约为 `{"summary":"...","watch_symbols":["600519.SH"]}`；选股结果契约为 `{"summary":"...","selections":[]}`。规则类的版本随结果保存。当前默认两种规则均返回 `None`，所有具体评分、过滤、归因、候选名单和排序仍待讨论。
-
-### 状态及重启
-
-`running` 执行中；`success` 规则已产出有效结果；`awaiting_rules` 数据已采集但规则未定义；`missing_configuration` 未配置Key；`blocked` 缺少可用前序复盘；`data_not_ready` 竞价终态未齐；`skipped` 休市；`missed` 错过晨间窗口；`failed` 数据或规则异常；`interrupted` 上次进程退出时未完成。
-
-启动时将遗留running记录为interrupted，不自动重做。23点后只补当前交易日尚未执行的晚间任务；09:25至09:30可补当前晨间任务，09:30后只记录错过，绝不回放历史竞价。已存在的最终状态不会因重启重复执行。本阶段没有人工重跑接口；规则升级后的历史重算另行设计。
-
-第三方错误原文不写入记录，避免凭据泄漏。当前错误展示为通用失败原因，细粒度错误分类、自动推送、复盘自然语言生成及选股机制仍待后续开发。
-
-命名及兼容：策略入口为 `strategy/opening_auction/OpeningAuctionStrategy.py`，流程服务位于 `strategy/opening_auction/OpeningAuctionService.py`，数据库访问统一放在 `repository/OpeningAuctionRepository.py`。旧 `/limit-up` 页面及 API、`limit_up_review` 配置键仍可使用；已有旧目录数据库优先复用，避免历史记录丢失。同花顺接口中的 `limit_up` 表示涨停数据，保留其原始名称。
+待补充。复盘规则、选股条件、排序、买卖时点及风控规则后续讨论；当前 `OpeningAuctionStrategy.review()` 和 `select()` 仍返回 `None`。
