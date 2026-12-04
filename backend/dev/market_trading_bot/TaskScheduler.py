@@ -11,6 +11,7 @@ from market_trading_bot.market.MarketProvider import MarketProvider, SHANGHAI
 from market_trading_bot.notification.PushNotifier import PushNotifier
 from market_trading_bot.service.AccountService import AccountService
 from market_trading_bot.service.BenchmarkService import BenchmarkService
+from market_trading_bot.service.OpeningAuctionService import OpeningAuctionService
 from market_trading_bot.strategy.etf_rotation.ETFRotationStrategy import ETFRotationStrategy
 from market_trading_bot.task.CandleRefreshTask import CandleRefreshTask
 from market_trading_bot.task.DailyAccountSettlementTask import DailyAccountSettlementTask
@@ -31,6 +32,7 @@ class TaskScheduler:
         self.configs = {}
         self.calendar_error = None
         self.calendar_lock = threading.RLock()
+        self.opening_auction = None
         self.summary_task = None
         self.valuation_task = None
         self.valuation_day = None
@@ -123,9 +125,14 @@ class TaskScheduler:
                                'cron', hour=14, minute='30-31',
                                second='0,20,40', next_run_time=self.now(), id='_etf_orderbooks',
                                coalesce=True, max_instances=1, misfire_grace_time=30)
+            self.opening_auction = OpeningAuctionService(
+                directory.parent, self.settings, self.now, lambda: self.calendar_context, stop_event=self.stop_event)
+            self.opening_auction.register_jobs(self.timer)
             self.timer.start()
             # 启动时先准备当天日历；晚于收盘估值时间启动时补做估值和日报。
             self.prepare_calendar_context()
+            if self.opening_auction.enabled:
+                self.timer.add_job(self.opening_auction.recover_today, id='_opening_auction_startup', misfire_grace_time=30)
             if (self.now().time() >= valuation_time or
                     any(self.now().time() >= time.fromisoformat(value) for value in report_times)):
                 self.timer.add_job(self._recover_daily_tasks, args=[self.now().date()], id='_startup_daily_tasks')
@@ -164,6 +171,61 @@ class TaskScheduler:
                 return
         finally:
             self.calendar_lock.release()
+
+    def stop(self):
+        """通知任务退出，等待执行结束后释放部署锁。"""
+        with self.tasks_lock:
+            self.stop_event.set()
+            for task in self.tasks.values():
+                task.stop_event.set()
+        if self.timer.running:
+            self.timer.shutdown(wait=True)
+        for task in self.tasks.values():
+            task.stop()
+        for task in (self.valuation_task, self.summary_task):
+            if task is not None:
+                task.stop()
+        if self.lock_file is not None:
+            self.lock_file.close()
+            self.lock_file = None
+
+    def get_status(self, strategy_id: str, instance_id: str | None = None):
+        """查询账户或策略状态；任一交易超时均标记异常。"""
+        with self.tasks_lock:
+            task_map = dict(self.tasks)
+        tasks = [task for (strategy, instance), task in task_map.items()
+                 if strategy == strategy_id and (instance_id is None or instance == instance_id)]
+        active_tasks = [task for task in tasks if task.thread.is_alive()]
+        if active_tasks:
+            task = min(active_tasks, key=lambda task: (
+                task.status['current_execution'] or task.status['last_execution'] or {}
+            ).get('started_at', self.started_at))
+        else:
+            task = max(tasks, key=lambda task: (task.result or {}).get('finished_at', ''), default=None)
+        status = dict(task.status) if task else {}
+        now = datetime.now(timezone.utc)
+        active_statuses = [dict(value.status) for value in active_tasks]
+        timed_out = any((now - datetime.fromisoformat(value['current_execution']['started_at'])).total_seconds()
+                        > value['trade_timeout_seconds'] for value in active_statuses if value.get('current_execution'))
+        healthy = self.timer.running and (now - datetime.fromisoformat(self.heartbeat_at)).total_seconds() <= 20
+        job = self.timer.get_job(strategy_id)
+        config = self.configs.get(strategy_id, {})
+        context = self.calendar_context
+        return {**status, 'strategy': strategy_id, 'state': 'running' if active_tasks else 'idle',
+                'online': healthy and not timed_out,
+                'health': 'trade_timeout' if timed_out else 'idle' if healthy else 'stopped',
+                'heartbeat_scope': 'task' if active_tasks else 'scheduler',
+                'heartbeat_at': status.get('heartbeat_at') if active_tasks else self.heartbeat_at,
+                'started_at': self.started_at,
+                'uptime_seconds': (now - datetime.fromisoformat(self.started_at)).total_seconds(),
+                'scheduler_enabled': strategy_id in self.configs, 'scheduler_error': self.calendar_error,
+                'calendar_day': context['day'].isoformat() if context else None,
+                'is_trading_day': context['is_trading_day'] if context and context['day'] == self.now().date() else None,
+                'scheduled_tasks': [{'strategy': strategy_id, 'instance_id': instance['id'],
+                                     'next_execution_at': job.next_run_time.isoformat() if job and job.next_run_time else None,
+                                     'last_execution': task_map[(strategy_id, instance['id'])].result
+                                     if (strategy_id, instance['id']) in task_map else None}
+                                    for instance in config.get('instances', []) if instance['enabled']]}
 
     def _load_calendar(self, day, market):
         """读取交易日历，返回当天是否交易及上一交易日。"""
@@ -311,58 +373,3 @@ class TaskScheduler:
     def _heartbeat(self):
         """更新调度服务心跳。"""
         self.heartbeat_at = datetime.now(timezone.utc).isoformat()
-
-    def stop(self):
-        """通知任务退出，等待执行结束后释放部署锁。"""
-        with self.tasks_lock:
-            self.stop_event.set()
-            for task in self.tasks.values():
-                task.stop_event.set()
-        if self.timer.running:
-            self.timer.shutdown(wait=True)
-        for task in self.tasks.values():
-            task.stop()
-        for task in (self.valuation_task, self.summary_task):
-            if task is not None:
-                task.stop()
-        if self.lock_file is not None:
-            self.lock_file.close()
-            self.lock_file = None
-
-    def get_status(self, strategy_id: str, instance_id: str | None = None):
-        """查询账户或策略状态；任一交易超时均标记异常。"""
-        with self.tasks_lock:
-            task_map = dict(self.tasks)
-        tasks = [task for (strategy, instance), task in task_map.items()
-                 if strategy == strategy_id and (instance_id is None or instance == instance_id)]
-        active_tasks = [task for task in tasks if task.thread.is_alive()]
-        if active_tasks:
-            task = min(active_tasks, key=lambda task: (
-                task.status['current_execution'] or task.status['last_execution'] or {}
-            ).get('started_at', self.started_at))
-        else:
-            task = max(tasks, key=lambda task: (task.result or {}).get('finished_at', ''), default=None)
-        status = dict(task.status) if task else {}
-        now = datetime.now(timezone.utc)
-        active_statuses = [dict(value.status) for value in active_tasks]
-        timed_out = any((now - datetime.fromisoformat(value['current_execution']['started_at'])).total_seconds()
-                        > value['trade_timeout_seconds'] for value in active_statuses if value.get('current_execution'))
-        healthy = self.timer.running and (now - datetime.fromisoformat(self.heartbeat_at)).total_seconds() <= 20
-        job = self.timer.get_job(strategy_id)
-        config = self.configs.get(strategy_id, {})
-        context = self.calendar_context
-        return {**status, 'strategy': strategy_id, 'state': 'running' if active_tasks else 'idle',
-                'online': healthy and not timed_out,
-                'health': 'trade_timeout' if timed_out else 'idle' if healthy else 'stopped',
-                'heartbeat_scope': 'task' if active_tasks else 'scheduler',
-                'heartbeat_at': status.get('heartbeat_at') if active_tasks else self.heartbeat_at,
-                'started_at': self.started_at,
-                'uptime_seconds': (now - datetime.fromisoformat(self.started_at)).total_seconds(),
-                'scheduler_enabled': strategy_id in self.configs, 'scheduler_error': self.calendar_error,
-                'calendar_day': context['day'].isoformat() if context else None,
-                'is_trading_day': context['is_trading_day'] if context and context['day'] == self.now().date() else None,
-                'scheduled_tasks': [{'strategy': strategy_id, 'instance_id': instance['id'],
-                                     'next_execution_at': job.next_run_time.isoformat() if job and job.next_run_time else None,
-                                     'last_execution': task_map[(strategy_id, instance['id'])].result
-                                     if (strategy_id, instance['id']) in task_map else None}
-                                    for instance in config.get('instances', []) if instance['enabled']]}

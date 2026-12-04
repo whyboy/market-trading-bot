@@ -1,12 +1,14 @@
 import { createApp } from 'vue'
 
 async function mount() {
-  const trading = ['/login', '/trading'].includes(location.pathname)
-  const { default: App } = trading
-    ? await import('./TradingApp.vue')
-    : await import('./App.vue')
+  const path = location.pathname.replace(/\/$/, '') || '/'
+  const trading = ['/login', '/trading'].includes(path)
+  const research = path === '/opening-auction'
+  const { default: App } = research
+    ? await import('./OpeningAuctionPage.vue')
+    : trading ? await import('./TradingApp.vue') : await import('./App.vue')
   if (trading) await import('./style.css')
-  else await import('./monitor.css')
+  else if (!research) await import('./monitor.css')
   createApp(App).mount('#app')
 }
 

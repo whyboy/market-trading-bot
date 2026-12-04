@@ -23,6 +23,12 @@
   "runtime": {
     "trade_timeout_seconds": 300
   },
+  "opening_auction": {
+    "enabled": true,
+    "evening_summary_time": "23:00",
+    "opening_auction_time": "09:25",
+    "opening_auction_deadline": "09:30"
+  },
   "schedule": {
     "calendar_time": "07:50",
     "morning_notification_time": "08:00",

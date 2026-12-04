@@ -8,7 +8,7 @@ ETF 动量轮动程序，支持定时模拟调仓，以及独立的券商登录�
 
 ## 服务与部署
 
-**前端当前只请求 Node.js，不请求 Python。三个服务都使用 Docker；对外的 8080 入口由宿主机 Nginx 提供。**
+**监控首页和开盘集合竞价研究页通过 `/api/*` 请求 Python，券商交易页通过 `/browser/*` 请求 Node.js。三个服务都使用 Docker；对外的8080入口由宿主机Nginx提供。**
 
 | Docker 服务 | 职责 | 默认宿主机端口 |
 |---|---|---|
@@ -19,9 +19,10 @@ ETF 动量轮动程序，支持定时模拟调仓，以及独立的券商登录�
 ```text
 浏览器 → 宿主机 Nginx :8080 → 前端容器 :8090
                               ├─ 页面：直接返回
+                              ├─ /api/* → Python 容器 :8091 → 监控与复盘
                               └─ /browser/* → Node.js 容器 :8092 → 券商
 
-Python 容器 :8091：独立运行模拟策略，当前交易页面不调用它
+Python 容器 :8091：运行模拟策略、行情监控和开盘集合竞价研究调度
 ```
 
 ### 启动
@@ -85,15 +86,21 @@ market-trading-bot/
 │   │       │   ├── DailyAccountSettlementTask.py  # 按配置时间更新估值
 │   │       │   └── DailySummaryTask.py    # 按配置时间汇总并发送日报
 │   │       ├── strategy/                  # 策略实现
-│   │       │   └── etf_rotation/
-│   │       │       ├── ETFRotationStrategy.py
-│   │       │       └── StrategyData.py      # StrategyData、RankedETF
+│   │       │   ├── etf_rotation/
+│   │       │   │   ├── ETFRotationStrategy.py
+│   │       │   │   └── StrategyData.py      # StrategyData、RankedETF
+│   │       │   └── opening_auction/
+│   │       │       ├── OpeningAuctionStrategy.py
+│   │       │       ├── FuyaoMcpClient.py
+│   │       │       └── opening-auction-prompt.md
 │   │       ├── repository/                # 数据库访问
 │   │       │   ├── AccountRepository.py
-│   │       │   └── DailyResultsRepository.py
+│   │       │   ├── DailyResultsRepository.py
+│   │       │   └── OpeningAuctionRepository.py
 │   │       ├── service/                  # 账户与每日结果服务
 │   │       │   ├── AccountService.py
-│   │       │   └── DailyResultsService.py
+│   │       │   ├── DailyResultsService.py
+│   │       │   └── OpeningAuctionService.py
 │   │       ├── log/StrategyLogger.py      # 日志处理代码
 │   │       ├── market/                    # 行情适配及数据
 │   │       │   ├── MarketData.py            # MarketData、DailyClose
@@ -106,6 +113,7 @@ market-trading-bot/
 │   └── test/                              # 核心测试，不与源码包同名
 │       ├── TaskSchedulerTests.py
 │       ├── strategy/etf_rotation/ETFRotationStrategyTests.py
+│       ├── strategy/opening_auction/       # 集合竞价规则和流程测试
 │       ├── market/MarketSnapshotTests.py
 │       ├── repository/AccountRepositoryTests.py
 │       ├── trading/TradeExecutorTests.py
@@ -422,3 +430,38 @@ npm run build --prefix frontend
 - `/trading`：登录后的券商交易台，通过 `/browser/*` 直连 Node.js 网关。
 
 监控和交易页面按路径分别加载组件与样式，登录和退出均不会替换监控首页。
+
+## 开盘集合竞价策略
+
+策略分为晚间复盘和早晨选股两个阶段，均使用北京时间：
+
+- **交易日晚上 23:00**：采集当日市场数据，进行每日复盘，为下一交易日准备观察名单。
+- **下一交易日早晨 09:25**：结合上一交易日的复盘结果和开盘集合竞价数据进行选股；竞价数据只在 09:25 至 09:30 的窗口内采集，周末及节假日跳过。
+
+数据来源为**同花顺金融数据 MCP**：晚间采集涨停池、跌停池、炸板池和连板天梯，早晨采集观察标的的集合竞价快照。接入方式及可用功能见 [MCP 使用说明](backend/dev/market_trading_bot/strategy/opening_auction/opening-auction-prompt.md)。
+
+当前已完成数据采集、两阶段调度和执行记录查询，具体复盘与选股规则后续补充；规则未配置时显示待定义，暂不产出选股结论或自动交易。早晨选股依赖上一交易日的成功复盘结果。
+
+访问 `/opening-auction` 按日期查看结果：顶部日期栏支持左右滑动，默认当天；同时展示当天09:25竞价结果与上一交易日23:00复盘结果，也可用日期选择器查看更早日期。数据源密钥通过环境变量 `HITHINK_FINANCE_API_KEY` 配置，调度时间位于 `config/global.json` 的 `opening_auction` 配置项。
+
+集合竞价阶段标识统一为 `evening_summary`（晚间复盘）和 `opening_auction`（早晨竞价）；时间配置为 `evening_summary_time`、`opening_auction_time`、`opening_auction_deadline`，默认分别为23:00、09:25、09:30。记录详情路径为 `/api/opening-auction/daily-records/{kind}/{day}`，其中 `kind` 使用上述阶段标识，数据库文件为 `opening_auction/opening_auction.sqlite3`。
+
+
+### 资料归档与价格跟踪
+
+晚间资料按下一计划买入交易日 T 归档；例如周五复盘放入周一目录，正文保留实际数据日期和采集时间。
+
+```text
+data/opening_auction/
+├── opening_auction.sqlite3
+└── 2026-12-07/
+    ├── 2026-12-07_raw_data.md
+    ├── 2026-12-07_evening_summary_data.md
+    └── 2026-12-07_opening_auction_data.md
+```
+
+`raw_data.md` 分节保存晚间和早晨的 MCP 原始 JSON，重试更新对应章节，不覆盖另一阶段。两个分析文件保存分析正文及结构化结果，规则未配置时不创建空报告。
+
+`service/OpeningAuctionService.py` 统一负责执行和查询；`repository/OpeningAuctionRepository.py` 统一负责数据库及 Markdown 读写。SQLite 的 `daily_records` 表保存执行状态、数据日期、归档日期、文件路径、前序关联和结构化观察/选股名单，不重复保存原始数据与分析正文；`stock_performance` 按入选日期、证券代码、T 至 T+3 交易日偏移保存开盘价和收盘价。
+
+每个入选标的预建 T 至 T+3 四条跟踪记录，缺失价格保持为空；每日15:15通过 MCP 不复权日线补齐已完成交易日价格，晚启动时补做。停牌或缺数据不会填成零，也不会超出 T+3。当前没有真实 AI 分析规则和自动买卖，尚不会产生实际选股跟踪记录。

@@ -4,7 +4,7 @@ import re
 from asyncio import to_thread
 from contextlib import asynccontextmanager
 from datetime import date, datetime
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from market_trading_bot.market.MarketProvider import SHANGHAI
@@ -12,6 +12,7 @@ from market_trading_bot.service.AccountService import AccountService
 from market_trading_bot.service.BenchmarkService import BenchmarkService
 from market_trading_bot.service.DailyResultsService import DailyResultsService
 from market_trading_bot.service.ETFPremiumService import ETFPremiumService
+from market_trading_bot.service.OpeningAuctionService import OpeningAuctionService
 from market_trading_bot.TaskScheduler import TaskScheduler
 from pathlib import Path
 
@@ -48,6 +49,52 @@ def runtime(strategy_id: str | None = None, instance_id: str | None = None):
         raise HTTPException(404, '账户不属于所选策略')
     scheduler = getattr(app.state, 'scheduler', None) or TaskScheduler(ROOT)
     return scheduler.get_status(strategy_id, instance_id)
+
+
+@app.get('/api/opening-auction/status')
+def opening_auction_status(response: Response):
+    """返回集合竞价策略的配置、调度状态和下次执行时间。"""
+    response.headers['Cache-Control'] = 'no-store'
+    settings = load_settings()
+    scheduler = getattr(app.state, 'scheduler', None)
+    service = getattr(scheduler, 'opening_auction', None) or OpeningAuctionService(
+        ROOT / settings['storage']['data_dir'], settings)
+    result = service.status(getattr(scheduler, 'timer', None))
+    result['scheduler_running'] = bool(scheduler and scheduler.timer.running)
+    return result
+
+
+@app.get('/api/opening-auction/daily-records')
+def opening_auction_daily_records(response: Response, day: date | None = None, limit: int = Query(30, ge=1, le=100)):
+    """返回执行记录摘要，按交易日筛选并限制数量。"""
+    response.headers['Cache-Control'] = 'no-store'
+    settings = load_settings()
+    return OpeningAuctionService(ROOT / settings['storage']['data_dir'], settings).list_daily_records(day=day, limit=limit)
+
+
+@app.get('/api/opening-auction/daily-records/{kind}/{day}')
+def opening_auction_daily_record(kind: str, day: date, response: Response):
+    """返回指定阶段和交易日的完整记录，不存在时返回404。"""
+    response.headers['Cache-Control'] = 'no-store'
+    settings = load_settings()
+    try:
+        return OpeningAuctionService(ROOT / settings['storage']['data_dir'], settings).get_daily_record(kind, day)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.get('/api/opening-auction/day')
+def opening_auction_day(response: Response, day: date):
+    """返回所选日期的竞价结果及上一交易日复盘。"""
+    response.headers['Cache-Control'] = 'no-store'
+    settings = load_settings()
+    directory = ROOT / settings['storage']['data_dir']
+    scheduler = getattr(app.state, 'scheduler', None)
+    service = getattr(scheduler, 'opening_auction', None) or OpeningAuctionService(directory, settings)
+    try:
+        return service.get_day(day)
+    except RuntimeError as exc:
+        raise HTTPException(503, '交易日历暂不可用，请稍后重试') from exc
 
 
 @app.get('/api/strategies')
@@ -154,6 +201,8 @@ if (DIST / 'assets').exists():
 
 
 @app.get('/')
+@app.get('/opening-auction')
+@app.get('/opening-auction/')
 def index():
     if not (DIST / 'index.html').exists():
         raise HTTPException(503, '请在项目根目录构建前端：npm ci --prefix frontend && npm run build --prefix frontend')

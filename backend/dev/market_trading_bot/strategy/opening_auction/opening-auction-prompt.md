@@ -1,0 +1,70 @@
+# MCP 使用说明
+
+本文暂时只记录同花顺金融数据 MCP 的接入方式和功能范围；具体开盘集合竞价策略后续补充。
+
+## 接入方式
+
+使用 Streamable HTTP，通过请求头 `X-api-key` 鉴权。项目从环境变量 `HITHINK_FINANCE_API_KEY` 读取密钥，适配器为同目录下的 `FuyaoMcpClient.py`。
+
+| 服务地址 | 用途 |
+|---|---|
+| `https://fuyao.aicubes.cn/mcp/a-share` | A 股行情、财务、竞价及特色数据 |
+| `https://fuyao.aicubes.cn/mcp/a-share-index` | 指数行情、目录和成分股 |
+| `https://fuyao.aicubes.cn/mcp/meta` | 标的检索和代码表 |
+
+调用顺序：建立会话 → `initialize` → `tools/list` 获取工具及参数定义 → `tools/call` 查询数据。工具是否可用以当前会话清单和账号权限为准，初始化成功不代表数据调用已通过鉴权。
+
+项目已声明 MCP SDK 依赖，可在项目根目录按以下方式采集晚间数据：
+
+```bash
+PYTHONPATH=backend/dev python - <<'PY'
+from datetime import date
+from market_trading_bot.strategy.opening_auction.FuyaoMcpClient import FuyaoMcpClient
+
+client = FuyaoMcpClient()
+if not client.is_configured():
+    raise RuntimeError('请先在运行环境配置 HITHINK_FINANCE_API_KEY')
+
+# 替换为需要查询的已完成交易日。
+data = client.collect_evening_summary(date(2026, 12, 4))
+print(data['trade_date'])
+print({name: source.get('count') for name, source in data['sources'].items()})
+PY
+```
+
+密钥由运行环境注入，不写入示例。Compose 已向 `trading` 容器传入该变量；更新变量后需重新创建容器。
+
+## 当前功能范围
+
+以下按[官方 MCP 文档](https://fuyao.aicubes.cn/llms-full.txt)整理，表示服务公布的能力，不代表本项目已经接入或逐项实测。
+
+| 数据类别 | 可查询内容 |
+|---|---|
+| 标的与日历 | 代码/名称检索、标的列表、交易日历 |
+| A 股行情 | 快照、历史 K 线及批量历史查询、估值、复权因子 |
+| 财务 | 三大报表及批量查询、财务指标 |
+| 集合竞价 | 竞价快照、短线竞价基准、竞价机会及可选日期 |
+| 涨跌停 | 涨停池、跌停池、炸板池、连板天梯、涨停汇总 |
+| 龙虎榜与异动 | 龙虎榜、机构与营业部相关数据、个股异动原因、重点监控 |
+| 热度与新股 | 热股榜、历史排名与趋势、飙升榜、新股日历 |
+| 指数与板块 | 指数目录、成分股、个股关联板块、指数快照和历史行情 |
+
+官方另有期货、基金 MCP 服务，详见[工具清单](https://fuyao.aicubes.cn/docs/mcp/overview/)；本项目暂未接入。资讯和港股新股当前通过 REST 提供，不列为公开 MCP 能力。
+
+## 本项目已接入的调用
+
+| 适配器方法 | 实际使用的 MCP 工具 |
+|---|---|
+| `collect_evening_summary(day)` | `get_a_share_special_data_limit_up_pool`、`get_a_share_special_data_limit_down_pool`、`get_a_share_special_data_limit_break_pool`、`get_a_share_special_data_limit_up_ladder` |
+| `collect_opening_auction(day, symbols)` | `get_a_share_auction_snapshot` |
+| `collect_daily_prices(symbol, start_day, end_day)` | `get_a_share_prices_historical`，读取不复权日线 |
+
+晚间采集校验股票池分页总数及代码唯一性；竞价采集按最多100个代码分批，请求 `stage=final`，仅在返回终态就绪且标的完整时标记 `ready=True`。`day` 用于竞价采集结果的日期标记，不作为历史竞价查询参数。
+
+返回值同时保留工具名、请求参数和 `request_id`；业务响应须满足 `code=0`，不能只根据 HTTP 成功判断数据可用。当前适配器仅连接 A 股服务。
+
+## 开盘集合竞价策略
+
+待补充。复盘规则、选股条件、排序、买卖时点及风控规则后续讨论；当前 `OpeningAuctionStrategy.evening_summary()` 和 `select_stocks()` 仍返回 `None`。
+
+原始采集资料与分析正文按计划买入日 T 保存为 Markdown，具体目录和两个数据库表的职责见 [README 资料归档说明](../../../../../README.md#资料归档与价格跟踪)。具体分析 Prompt 仍待补充。
