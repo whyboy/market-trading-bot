@@ -1,4 +1,5 @@
 """验证两阶段任务的时间窗口、交易日依赖、幂等与占位规则。"""
+import shutil
 import tempfile
 import threading
 import unittest
@@ -12,6 +13,7 @@ from market_trading_bot.review.FuyaoMcpClient import FuyaoMcpClient
 from market_trading_bot.review.LimitUpReviewRules import LimitUpReviewRules
 from market_trading_bot.review.LimitUpReviewService import LimitUpReviewService
 from market_trading_bot.review.ReviewRepository import ReviewRepository
+from market_trading_bot.TaskScheduler import TaskScheduler
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -259,3 +261,26 @@ class LimitUpReviewTests(unittest.TestCase):
                 self.assertEqual(client.post('/api/limit-up/runs').status_code, 405)
             finally:
                 client.close()
+
+    def test_startup_recovery_is_enqueued_after_calendar_preparation(self):
+        events = []
+        root = Path(__file__).resolve().parents[1] / 'dev'
+        review = Mock()
+        review.enabled = True
+        def add_job(function, *args, **kwargs):
+            if function is review.recover:
+                events.append('review_recovery')
+        # 独立临时配置和锁，不触及部署数据；不启动真实调度线程。
+        config = self.root / 'market_trading_bot/config'
+        config.mkdir(parents=True)
+        shutil.copytree(root / 'market_trading_bot/config', config, dirs_exist_ok=True)
+        scheduler = TaskScheduler(self.root)
+        with patch('market_trading_bot.TaskScheduler.LimitUpReviewService', return_value=review), \
+                patch.object(scheduler.timer, 'start'), \
+                patch.object(scheduler.timer, 'add_job', side_effect=add_job), \
+                patch.object(scheduler, 'prepare_calendar_context', side_effect=lambda: events.append('calendar')):
+            try:
+                scheduler.start()
+            finally:
+                scheduler.stop()
+        self.assertLess(events.index('calendar'), events.index('review_recovery'))

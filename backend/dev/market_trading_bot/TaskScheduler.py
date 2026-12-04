@@ -129,10 +129,10 @@ class TaskScheduler:
                 directory.parent, self.settings, self.now, lambda: self.calendar_context, stop_event=self.stop_event)
             self.limit_up_review.register(self.timer)
             self.timer.start()
-            if self.limit_up_review.enabled:
-                self.timer.add_job(self.limit_up_review.recover, id='_limit_up_startup', misfire_grace_time=30)
             # 启动时先准备当天日历；晚于收盘估值时间启动时补做估值和日报。
             self.prepare_calendar_context()
+            if self.limit_up_review.enabled:
+                self.timer.add_job(self.limit_up_review.recover, id='_limit_up_startup', misfire_grace_time=30)
             if (self.now().time() >= valuation_time or
                     any(self.now().time() >= time.fromisoformat(value) for value in report_times)):
                 self.timer.add_job(self._recover_daily_tasks, args=[self.now().date()], id='_startup_daily_tasks')
