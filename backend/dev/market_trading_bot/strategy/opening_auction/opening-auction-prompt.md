@@ -191,4 +191,4 @@ finally {
 
 第三方错误原文不写入记录，避免凭据泄漏。当前错误展示为通用失败原因，细粒度错误分类、自动推送、复盘自然语言生成及选股机制仍待后续开发。
 
-命名及兼容：策略入口为 `strategy/opening_auction/OpeningAuctionStrategy.py`，流程服务及存储位于 `strategy/opening_auction/`，分别为 `OpeningAuctionService`、`OpeningAuctionRepository`。旧 `/limit-up` 页面及 API、`limit_up_review` 配置键仍可使用；已有旧目录数据库优先复用，避免历史记录丢失。同花顺接口中的 `limit_up` 表示涨停数据，保留其原始名称。
+命名及兼容：策略入口为 `strategy/opening_auction/OpeningAuctionStrategy.py`，流程服务位于 `strategy/opening_auction/OpeningAuctionService.py`，数据库访问统一放在 `repository/OpeningAuctionRepository.py`。旧 `/limit-up` 页面及 API、`limit_up_review` 配置键仍可使用；已有旧目录数据库优先复用，避免历史记录丢失。同花顺接口中的 `limit_up` 表示涨停数据，保留其原始名称。

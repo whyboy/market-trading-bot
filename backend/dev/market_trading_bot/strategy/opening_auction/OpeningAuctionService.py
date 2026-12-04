@@ -2,8 +2,8 @@
 import re
 from datetime import datetime, time
 from market_trading_bot.market.MarketProvider import MarketProvider, SHANGHAI
+from market_trading_bot.repository.OpeningAuctionRepository import OpeningAuctionRepository
 from market_trading_bot.strategy.opening_auction.FuyaoMcpClient import FuyaoMcpClient
-from market_trading_bot.strategy.opening_auction.OpeningAuctionRepository import OpeningAuctionRepository
 from market_trading_bot.strategy.opening_auction.OpeningAuctionStrategy import OpeningAuctionStrategy
 
 

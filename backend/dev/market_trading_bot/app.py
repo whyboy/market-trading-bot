@@ -8,11 +8,11 @@ from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from market_trading_bot.market.MarketProvider import SHANGHAI
+from market_trading_bot.repository.OpeningAuctionRepository import OpeningAuctionRepository
 from market_trading_bot.service.AccountService import AccountService
 from market_trading_bot.service.BenchmarkService import BenchmarkService
 from market_trading_bot.service.DailyResultsService import DailyResultsService
 from market_trading_bot.service.ETFPremiumService import ETFPremiumService
-from market_trading_bot.strategy.opening_auction.OpeningAuctionRepository import OpeningAuctionRepository
 from market_trading_bot.strategy.opening_auction.OpeningAuctionService import OpeningAuctionService
 from market_trading_bot.TaskScheduler import TaskScheduler
 from pathlib import Path
