@@ -3,7 +3,7 @@ import math
 import numpy as np
 from datetime import datetime
 from market_trading_bot.market.MarketData import MarketData
-from market_trading_bot.strategy.StrategyData import RankedETF, StrategyData
+from market_trading_bot.strategy.etf_rotation.StrategyData import RankedETF, StrategyData
 
 
 class ETFRotationStrategyImpl:

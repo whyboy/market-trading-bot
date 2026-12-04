@@ -53,7 +53,7 @@ Python 容器 :8091：运行模拟策略、行情监控和开盘集合竞价研�
 
 ## 策略研究文档
 
-- [开盘集合竞价研究框架](backend/dev/market_trading_bot/strategy/opening-auction-prompt.md)：每日北京时间23点复盘与下一交易日09:25竞价分析的框架、接入测试和数据口径。页面为 `/opening-auction`；具体规则和自动交易未实现。
+- [开盘集合竞价研究框架](backend/dev/market_trading_bot/strategy/opening_auction/opening-auction-prompt.md)：每日北京时间23点复盘与下一交易日09:25竞价分析的框架、接入测试和数据口径。页面为 `/opening-auction`；具体规则和自动交易未实现。
 
 ### 开盘集合竞价研究框架
 
@@ -98,9 +98,15 @@ market-trading-bot/
 │   │       │   ├── DailyAccountSettlementTask.py  # 按配置时间更新估值
 │   │       │   └── DailySummaryTask.py    # 按配置时间汇总并发送日报
 │   │       ├── strategy/                  # 策略实现
-│   │       │   ├── ETFRotationStrategyImpl.py
-│   │       │   ├── OpeningAuctionStrategy.py # 晚间复盘与开盘集合竞价选股入口
-│   │       │   └── StrategyData.py          # StrategyData、RankedETF
+│   │       │   ├── etf_rotation/
+│   │       │   │   ├── ETFRotationStrategyImpl.py
+│   │       │   │   └── StrategyData.py      # StrategyData、RankedETF
+│   │       │   └── opening_auction/
+│   │       │       ├── OpeningAuctionStrategy.py
+│   │       │       ├── OpeningAuctionService.py
+│   │       │       ├── OpeningAuctionRepository.py
+│   │       │       ├── FuyaoMcpClient.py
+│   │       │       └── opening-auction-prompt.md
 │   │       ├── repository/                # 数据库访问
 │   │       │   ├── AccountRepository.py
 │   │       │   └── DailyResultsRepository.py
@@ -118,7 +124,8 @@ market-trading-bot/
 │   │       └── app.py
 │   └── test/                              # 核心测试，不与源码包同名
 │       ├── TaskSchedulerTests.py
-│       ├── strategy/ETFRotationStrategyImplTests.py
+│       ├── strategy/etf_rotation/ETFRotationStrategyImplTests.py
+│       ├── strategy/opening_auction/       # 集合竞价规则和流程测试
 │       ├── market/MarketSnapshotTests.py
 │       ├── repository/AccountRepositoryTests.py
 │       ├── trading/TradeExecutorTests.py
@@ -438,6 +445,6 @@ npm run build --prefix frontend
 
 ### 开盘集合竞价策略命名
 
-`strategy/OpeningAuctionStrategy.py` 中的 `OpeningAuctionStrategy` 提供晚间 `review()` 与次日竞价 `select()` 入口，由现有 `opening_auction/OpeningAuctionService.py` 负责调度和采集。具体规则尚未定义，默认仍返回待配置，不产生选股结果或自动交易。策略说明见 [开盘集合竞价策略](backend/dev/market_trading_bot/strategy/opening-auction-prompt.md)。
+`strategy/opening_auction/OpeningAuctionStrategy.py` 中的 `OpeningAuctionStrategy` 提供晚间 `review()` 与次日竞价 `select()` 入口，由现有 `strategy/opening_auction/OpeningAuctionService.py` 负责调度和采集。具体规则尚未定义，默认仍返回待配置，不产生选股结果或自动交易。策略说明见 [开盘集合竞价策略](backend/dev/market_trading_bot/strategy/opening_auction/opening-auction-prompt.md)。
 
-ETF 轮动继续使用原有 `ETFRotationStrategyImpl.py` / `ETFRotationStrategyImpl`；策略数据结构保留于 `strategy/StrategyData.py`。集合竞价流程使用 `opening_auction/OpeningAuctionService.py`、`OpeningAuctionRepository.py`，页面为 `/opening-auction`，只读 API 前缀为 `/api/opening-auction`，配置为 `global.json.opening_auction`。旧配置键 `limit_up_review` 和旧页面/API 地址继续兼容；已有 `limit_up_review/review.sqlite3` 会继续读取，新安装使用 `opening_auction/review.sqlite3`。具体交易规则和模拟账户后续接入。
+ETF 轮动继续使用原有 `ETFRotationStrategyImpl.py` / `ETFRotationStrategyImpl`；策略数据结构保留于 `strategy/etf_rotation/StrategyData.py`。集合竞价流程使用 `strategy/opening_auction/OpeningAuctionService.py`、`OpeningAuctionRepository.py`，页面为 `/opening-auction`，只读 API 前缀为 `/api/opening-auction`，配置为 `global.json.opening_auction`。旧配置键 `limit_up_review` 和旧页面/API 地址继续兼容；已有 `limit_up_review/review.sqlite3` 会继续读取，新安装使用 `opening_auction/review.sqlite3`。具体交易规则和模拟账户后续接入。

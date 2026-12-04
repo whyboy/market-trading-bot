@@ -5,7 +5,7 @@ import math
 import pandas as pd
 from datetime import datetime, timedelta
 from market_trading_bot.market.MarketProvider import MarketProvider
-from market_trading_bot.strategy.ETFRotationStrategyImpl import ETFRotationStrategyImpl
+from market_trading_bot.strategy.etf_rotation.ETFRotationStrategyImpl import ETFRotationStrategyImpl
 from pathlib import Path
 from unittest.mock import Mock, patch
 from zoneinfo import ZoneInfo

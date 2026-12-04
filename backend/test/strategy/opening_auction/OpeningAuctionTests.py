@@ -8,10 +8,10 @@ from datetime import date, datetime, timedelta
 from fastapi.testclient import TestClient
 from market_trading_bot import app as app_module
 from market_trading_bot.market.MarketProvider import SHANGHAI
-from market_trading_bot.opening_auction.FuyaoMcpClient import FuyaoMcpClient
-from market_trading_bot.opening_auction.OpeningAuctionRepository import OpeningAuctionRepository
-from market_trading_bot.opening_auction.OpeningAuctionService import OpeningAuctionService
-from market_trading_bot.strategy.OpeningAuctionStrategy import OpeningAuctionStrategy
+from market_trading_bot.strategy.opening_auction.FuyaoMcpClient import FuyaoMcpClient
+from market_trading_bot.strategy.opening_auction.OpeningAuctionRepository import OpeningAuctionRepository
+from market_trading_bot.strategy.opening_auction.OpeningAuctionService import OpeningAuctionService
+from market_trading_bot.strategy.opening_auction.OpeningAuctionStrategy import OpeningAuctionStrategy
 from market_trading_bot.TaskScheduler import TaskScheduler
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -277,7 +277,7 @@ class OpeningAuctionTests(unittest.TestCase):
 
     def test_startup_recovery_is_enqueued_after_calendar_preparation(self):
         events = []
-        root = Path(__file__).resolve().parents[1] / 'dev'
+        root = Path(__file__).resolve().parents[3] / 'dev'
         review = Mock()
         review.enabled = True
         def add_job(function, *args, **kwargs):
