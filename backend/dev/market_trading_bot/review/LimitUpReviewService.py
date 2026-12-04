@@ -1,11 +1,10 @@
 """23点复盘与下一交易日9:25选股的独立研究流水线。"""
 import re
-
 from datetime import datetime, time
 from market_trading_bot.market.MarketProvider import MarketProvider, SHANGHAI
 from market_trading_bot.review.FuyaoMcpClient import FuyaoMcpClient
-from market_trading_bot.review.LimitUpReviewRules import LimitUpReviewRules
 from market_trading_bot.review.ReviewRepository import ReviewRepository
+from market_trading_bot.strategy.OpeningAuctionStrategy import OpeningAuctionStrategy
 
 
 class LimitUpReviewService:
@@ -16,7 +15,7 @@ class LimitUpReviewService:
         self.now = now or (lambda: datetime.now(SHANGHAI))
         self.calendar_context = calendar_context or (lambda: None)
         self.provider = provider or FuyaoMcpClient()
-        self.rules = rules or LimitUpReviewRules()
+        self.rules = rules or OpeningAuctionStrategy()
         self.stop_event = stop_event
         self.review_time = time.fromisoformat(self.config.get('review_time', '23:00'))
         self.selection_time = time.fromisoformat(self.config.get('selection_time', '09:25'))

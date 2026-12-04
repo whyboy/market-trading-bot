@@ -53,7 +53,7 @@ Python 容器 :8091：运行模拟策略、行情监控和打板研究调度
 
 ## 策略研究文档
 
-- [打板研究框架](backend/dev/market_trading_bot/strategy/limit-up-prompt.md)：每日北京时间23点复盘与下一交易日09:25竞价分析的框架、接入测试和数据口径。页面为 `/limit-up`；具体规则和自动交易未实现。
+- [打板研究框架](backend/dev/market_trading_bot/strategy/opening-auction-prompt.md)：每日北京时间23点复盘与下一交易日09:25竞价分析的框架、接入测试和数据口径。页面为 `/limit-up`；具体规则和自动交易未实现。
 
 ### 打板研究框架
 
@@ -98,8 +98,9 @@ market-trading-bot/
 │   │       │   ├── DailyAccountSettlementTask.py  # 按配置时间更新估值
 │   │       │   └── DailySummaryTask.py    # 按配置时间汇总并发送日报
 │   │       ├── strategy/                  # 策略实现
-│   │       │   ├── ETFRotationStrategyImpl.py
-│   │       │   └── StrategyData.py          # StrategyData、RankedETF
+│   │       │   ├── ETFRotationStrategy.py
+│   │       │   ├── OpeningAuctionStrategy.py # 晚间复盘与开盘集合竞价选股入口
+│   │       │   └── models.py          # StrategyData、RankedETF
 │   │       ├── repository/                # 数据库访问
 │   │       │   ├── AccountRepository.py
 │   │       │   └── DailyResultsRepository.py
@@ -117,7 +118,7 @@ market-trading-bot/
 │   │       └── app.py
 │   └── test/                              # 核心测试，不与源码包同名
 │       ├── TaskSchedulerTests.py
-│       ├── strategy/ETFRotationStrategyImplTests.py
+│       ├── strategy/ETFRotationStrategyTests.py
 │       ├── market/MarketSnapshotTests.py
 │       ├── repository/AccountRepositoryTests.py
 │       ├── trading/TradeExecutorTests.py
@@ -434,3 +435,9 @@ npm run build --prefix frontend
 - `/trading`：登录后的券商交易台，通过 `/browser/*` 直连 Node.js 网关。
 
 监控和交易页面按路径分别加载组件与样式，登录和退出均不会替换监控首页。
+
+### 开盘集合竞价策略命名
+
+`strategy/OpeningAuctionStrategy.py` 中的 `OpeningAuctionStrategy` 提供晚间 `review()` 与次日竞价 `select()` 入口，由现有 `review/LimitUpReviewService.py` 负责调度和采集。具体规则尚未定义，默认仍返回待配置，不产生选股结果或自动交易。策略说明见 [开盘集合竞价策略](backend/dev/market_trading_bot/strategy/opening-auction-prompt.md)。
+
+ETF 轮动保留为 `ETFRotationStrategy.py` / `ETFRotationStrategy`；公共数据结构集中于 `strategy/models.py`。现有研究配置 `global.json.limit_up_review`、页面 `/limit-up`、接口及历史存储路径保持兼容。集合竞价尚未接入模拟交易调仓，因此暂不新增会被交易调度器加载的 `opening_auction_strategy.json` 或账户实例，待明确交易规则后再接入 `opening_auction` / `opening_auction_pap`。

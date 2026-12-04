@@ -1,7 +1,7 @@
 """模拟账户核心测试使用的共同数据。"""
 from datetime import datetime, timedelta
 from market_trading_bot.service.AccountService import AccountService
-from market_trading_bot.strategy.StrategyData import RankedETF, StrategyData
+from market_trading_bot.strategy.models import RankedETF, StrategyData
 from market_trading_bot.task.TradingTask import TradingTask
 from market_trading_bot.trading.TradeExecutor import TradeExecutor
 from pathlib import Path

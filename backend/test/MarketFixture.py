@@ -5,7 +5,7 @@ import math
 import pandas as pd
 from datetime import datetime, timedelta
 from market_trading_bot.market.MarketProvider import MarketProvider
-from market_trading_bot.strategy.ETFRotationStrategyImpl import ETFRotationStrategyImpl
+from market_trading_bot.strategy.ETFRotationStrategy import ETFRotationStrategy
 from pathlib import Path
 from unittest.mock import Mock, patch
 from zoneinfo import ZoneInfo
@@ -20,7 +20,7 @@ class MarketFixture:
         self.settings = json.loads((ROOT / 'market_trading_bot/config/global.json').read_text())['market']
         self.settings['request_interval_seconds'] = 0
         parameters = json.loads((ROOT / 'market_trading_bot/config/etf_rotation_strategy.json').read_text())['parameters']
-        self.strategy = ETFRotationStrategyImpl(parameters)
+        self.strategy = ETFRotationStrategy(parameters)
         self.days = pd.bdate_range(end=NOW.date() - timedelta(days=1), periods=self.strategy.history_points)
         self.daily = pd.DataFrame({'日期': self.days, '收盘': [100 * math.exp(i * .001) for i in range(len(self.days))]})
         self.quotes = [

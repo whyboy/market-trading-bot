@@ -175,7 +175,7 @@ finally {
 
 ### 两阶段行为
 
-晚间任务使用明确交易日期，采集涨停、跌停、炸板全量分页及连板天梯，保存源参数和request_id。`LimitUpReviewRules.review()` 未定义时，记录 `awaiting_rules`，不生成报告或观察名单。
+晚间任务使用明确交易日期，采集涨停、跌停、炸板全量分页及连板天梯，保存源参数和request_id。`OpeningAuctionStrategy.review()` 未定义时，记录 `awaiting_rules`，不生成报告或观察名单。
 
 晨间任务严格关联上一交易日的成功复盘，例如周五对应周一。前序复盘不存在或未形成规则结果则记录 `blocked`，不会从更早的复盘或原始股票池自行猜测观察名单。规则未来通过复盘结果中的 `watch_symbols` 提供竞价采集范围，不默认将涨停股全部作为候选。
 

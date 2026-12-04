@@ -1,7 +1,9 @@
-"""可替换的复盘与选股规则；没有定义规则时不伪造结果。"""
+"""开盘集合竞价策略：晚间复盘与次日竞价选股，具体规则待定义。"""
 
 
-class LimitUpReviewRules:
+class OpeningAuctionStrategy:
+    """为研究流水线提供复盘和竞价选股入口，尚不生成交易目标。"""
+
     version = 'unconfigured'
 
     def review(self, trade_date, market_data):

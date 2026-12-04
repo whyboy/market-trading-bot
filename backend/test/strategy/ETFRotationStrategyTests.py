@@ -6,7 +6,7 @@ from market_trading_bot.trading.TradeExecutor import TradeExecutor
 from MarketFixture import MarketFixture
 
 
-class ETFRotationStrategyImplTests(MarketFixture, unittest.TestCase):
+class ETFRotationStrategyTests(MarketFixture, unittest.TestCase):
     def test_valid_market_data_produces_finite_signals(self):
         as_of, snapshots = self.load()
         result = self.strategy.calculate(snapshots, as_of)

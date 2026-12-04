@@ -1,7 +1,7 @@
 """纯内存模拟调仓；账户持久化由 AccountService 负责。"""
 from datetime import datetime
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP
-from market_trading_bot.strategy.StrategyData import StrategyData
+from market_trading_bot.strategy.models import StrategyData
 from zoneinfo import ZoneInfo
 
 

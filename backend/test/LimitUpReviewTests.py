@@ -3,16 +3,15 @@ import shutil
 import tempfile
 import threading
 import unittest
-
 from apscheduler.schedulers.background import BackgroundScheduler
 from datetime import date, datetime, timedelta
 from fastapi.testclient import TestClient
 from market_trading_bot import app as app_module
 from market_trading_bot.market.MarketProvider import SHANGHAI
 from market_trading_bot.review.FuyaoMcpClient import FuyaoMcpClient
-from market_trading_bot.review.LimitUpReviewRules import LimitUpReviewRules
 from market_trading_bot.review.LimitUpReviewService import LimitUpReviewService
 from market_trading_bot.review.ReviewRepository import ReviewRepository
+from market_trading_bot.strategy.OpeningAuctionStrategy import OpeningAuctionStrategy
 from market_trading_bot.TaskScheduler import TaskScheduler
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -41,7 +40,7 @@ class LimitUpReviewTests(unittest.TestCase):
         self.current = datetime(2026, 12, 7, 9, minute, tzinfo=SHANGHAI)
 
     def enable_rules(self):
-        rules = Mock(spec=LimitUpReviewRules)
+        rules = Mock(spec=OpeningAuctionStrategy)
         rules.version = 'test-v1'
         rules.review.return_value = {'summary': '测试复盘', 'watch_symbols': ['600519.SH']}
         rules.select.return_value = {'summary': '测试选股', 'selections': []}

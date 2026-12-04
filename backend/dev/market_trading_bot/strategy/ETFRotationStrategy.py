@@ -3,10 +3,10 @@ import math
 import numpy as np
 from datetime import datetime
 from market_trading_bot.market.MarketData import MarketData
-from market_trading_bot.strategy.StrategyData import RankedETF, StrategyData
+from market_trading_bot.strategy.models import RankedETF, StrategyData
 
 
-class ETFRotationStrategyImpl:
+class ETFRotationStrategy:
     """按加权动量选取一只 ETF，再按目标年化波动率计算仓位。"""
 
     def __init__(self, parameters: dict):
