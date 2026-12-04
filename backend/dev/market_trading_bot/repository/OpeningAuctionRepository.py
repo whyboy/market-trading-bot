@@ -6,8 +6,7 @@ from contextlib import closing
 
 class OpeningAuctionRepository:
     def __init__(self, directory):
-        legacy = directory / 'limit_up_review' / 'review.sqlite3'
-        self.database = legacy if legacy.exists() else directory / 'opening_auction' / 'review.sqlite3'
+        self.database = directory / 'opening_auction' / 'review.sqlite3'
 
     def _connect(self):
         """连接数据库并确保执行记录表存在。"""

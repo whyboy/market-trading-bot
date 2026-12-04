@@ -11,7 +11,7 @@ class OpeningAuctionService:
     def __init__(self, directory, settings, now=None, calendar_context=None, provider=None, rules=None, stop_event=None):
         self.repository = OpeningAuctionRepository(directory)
         self.settings = settings
-        self.config = settings.get('opening_auction', settings.get('limit_up_review', {}))
+        self.config = settings.get('opening_auction', {})
         self.now = now or (lambda: datetime.now(SHANGHAI))
         self.calendar_context = calendar_context or (lambda: None)
         self.provider = provider or FuyaoMcpClient()

@@ -40,19 +40,6 @@ class OpeningAuctionTests(unittest.TestCase):
     def monday(self, minute=25):
         self.current = datetime(2026, 12, 7, 9, minute, tzinfo=SHANGHAI)
 
-    def test_legacy_configuration_and_history_remain_readable(self):
-        service = OpeningAuctionService(self.root, {'limit_up_review': {'enabled': False}})
-        self.assertFalse(service.enabled)
-        legacy = self.root / 'limit_up_review' / 'review.sqlite3'
-        legacy.parent.mkdir()
-        repository = OpeningAuctionRepository(self.root)
-        self.assertEqual(repository.database, self.root / 'opening_auction' / 'review.sqlite3')
-        repository.database = legacy
-        repository.start_run('review', '2026-12-04', self.current.isoformat(), False)
-        restored = OpeningAuctionRepository(self.root)
-        self.assertEqual(restored.database, legacy)
-        self.assertIsNotNone(restored.get_run('review', '2026-12-04'))
-
     def enable_rules(self):
         rules = Mock(spec=OpeningAuctionStrategy)
         rules.version = 'test-v1'
@@ -255,7 +242,6 @@ class OpeningAuctionTests(unittest.TestCase):
             client = TestClient(app_module.app)
             try:
                 self.assertEqual(client.get('/api/opening-auction/runs').json(), [])
-                self.assertEqual(client.get('/api/limit-up/runs').json(), [])
                 self.assertFalse((self.root / 'data').exists())
                 status = client.get('/api/opening-auction/status').json()
                 self.assertEqual(status['timezone'], 'Asia/Shanghai')
