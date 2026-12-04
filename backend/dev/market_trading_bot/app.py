@@ -87,6 +87,20 @@ def opening_auction_run(kind: str, day: date, response: Response):
         raise HTTPException(404, str(exc)) from exc
 
 
+@app.get('/api/opening-auction/day')
+def opening_auction_day(response: Response, day: date):
+    """返回所选日期的竞价结果及上一交易日复盘。"""
+    response.headers['Cache-Control'] = 'no-store'
+    settings = load_settings()
+    directory = ROOT / settings['storage']['data_dir']
+    scheduler = getattr(app.state, 'scheduler', None)
+    service = getattr(scheduler, 'opening_auction', None) or OpeningAuctionService(directory, settings)
+    try:
+        return OpeningAuctionQueryService(directory).get_day(day, service.trading_day)
+    except RuntimeError as exc:
+        raise HTTPException(503, '交易日历暂不可用，请稍后重试') from exc
+
+
 @app.get('/api/strategies')
 def list_strategies():
     return [{'id': item['strategy'], 'enable': item.get('enable', True), 'instances': [

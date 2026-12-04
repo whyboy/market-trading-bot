@@ -56,7 +56,7 @@ class OpeningAuctionService:
         if record and record['status'] == 'data_not_ready':
             self.run('selection', retry=True)
 
-    def _trading_day(self, day):
+    def trading_day(self, day):
         """读取指定日期的交易日状态及上一交易日，优先复用日历缓存。"""
         cached = self.calendar_context()
         if cached and cached.get('day') == day:
@@ -95,7 +95,7 @@ class OpeningAuctionService:
         source_id = None
         payload = None
         try:
-            context = self._trading_day(day)
+            context = self.trading_day(day)
             if not context['is_trading_day']:
                 self._finish(run_id, 'skipped', '休市日，不重复使用上一交易日行情')
                 return

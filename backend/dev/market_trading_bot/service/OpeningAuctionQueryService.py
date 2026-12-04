@@ -21,3 +21,12 @@ class OpeningAuctionQueryService:
         if row is None:
             raise LookupError('执行记录不存在')
         return row
+
+    def get_day(self, day, trading_day):
+        """配对所选日期的竞价记录与上一交易日复盘，避免跨日错配。"""
+        context = trading_day(day)
+        previous = context['previous_trading_day'].isoformat()
+        selection = self.repository.get_run('selection', day.isoformat())
+        review = self.repository.get_run('review', previous)
+        return {'day': day.isoformat(), 'review_day': previous,
+                'is_trading_day': context['is_trading_day'], 'selection': selection, 'review': review}

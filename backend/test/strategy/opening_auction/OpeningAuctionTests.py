@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from market_trading_bot import app as app_module
 from market_trading_bot.market.MarketProvider import SHANGHAI
 from market_trading_bot.repository.OpeningAuctionRepository import OpeningAuctionRepository
+from market_trading_bot.service.OpeningAuctionQueryService import OpeningAuctionQueryService
 from market_trading_bot.strategy.opening_auction.FuyaoMcpClient import FuyaoMcpClient
 from market_trading_bot.strategy.opening_auction.OpeningAuctionService import OpeningAuctionService
 from market_trading_bot.strategy.opening_auction.OpeningAuctionStrategy import OpeningAuctionStrategy
@@ -274,6 +275,21 @@ class OpeningAuctionTests(unittest.TestCase):
                 self.assertEqual(client.post('/api/opening-auction/runs').status_code, 405)
             finally:
                 client.close()
+
+    def test_daily_results_pair_monday_with_friday_review(self):
+        repository = self.service.repository
+        started = self.current.isoformat()
+        for kind, day in [('review', '2026-12-04'), ('review', '2026-12-07'), ('selection', '2026-12-07')]:
+            run_id = repository.start_run(kind, day, started)
+            repository.finish_run(run_id, 'success', '', started, result={'summary': day})
+        calendar = lambda day: {'previous_trading_day': date(2026, 12, 4), 'is_trading_day': True}
+        result = OpeningAuctionQueryService(self.root).get_day(date(2026, 12, 7), calendar)
+        self.assertEqual(result['review']['trade_date'], '2026-12-04')
+        self.assertEqual(result['selection']['trade_date'], '2026-12-07')
+        missing = OpeningAuctionQueryService(self.root).get_day(date(2026, 12, 8), lambda day: {
+            'previous_trading_day': date(2026, 12, 7), 'is_trading_day': True})
+        self.assertIsNone(missing['selection'])
+        self.assertEqual(missing['review_day'], '2026-12-07')
 
     def test_startup_recovery_is_enqueued_after_calendar_preparation(self):
         events = []
