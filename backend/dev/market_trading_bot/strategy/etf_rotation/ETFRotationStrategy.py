@@ -6,7 +6,7 @@ from market_trading_bot.market.MarketData import MarketData
 from market_trading_bot.strategy.etf_rotation.StrategyData import RankedETF, StrategyData
 
 
-class ETFRotationStrategyImpl:
+class ETFRotationStrategy:
     """按加权动量选取一只 ETF，再按目标年化波动率计算仓位。"""
 
     def __init__(self, parameters: dict):
