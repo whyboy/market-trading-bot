@@ -55,6 +55,7 @@ def runtime(strategy_id: str | None = None, instance_id: str | None = None):
 @app.get('/api/limit-up/status', include_in_schema=False)
 @app.get('/api/opening-auction/status')
 def opening_auction_status(response: Response):
+    """返回集合竞价策略的配置、调度状态和下次执行时间。"""
     response.headers['Cache-Control'] = 'no-store'
     settings = load_settings()
     scheduler = getattr(app.state, 'scheduler', None)
@@ -68,6 +69,7 @@ def opening_auction_status(response: Response):
 @app.get('/api/limit-up/runs', include_in_schema=False)
 @app.get('/api/opening-auction/runs')
 def opening_auction_runs(response: Response, day: date | None = None, limit: int = Query(30, ge=1, le=100)):
+    """返回执行记录摘要，按交易日筛选并限制数量。"""
     response.headers['Cache-Control'] = 'no-store'
     settings = load_settings()
     return OpeningAuctionQueryService(ROOT / settings['storage']['data_dir']).list_runs(day, limit)
@@ -76,6 +78,7 @@ def opening_auction_runs(response: Response, day: date | None = None, limit: int
 @app.get('/api/limit-up/runs/{kind}/{day}', include_in_schema=False)
 @app.get('/api/opening-auction/runs/{kind}/{day}')
 def opening_auction_run(kind: str, day: date, response: Response):
+    """返回指定阶段和交易日的完整记录，不存在时返回404。"""
     response.headers['Cache-Control'] = 'no-store'
     settings = load_settings()
     try:

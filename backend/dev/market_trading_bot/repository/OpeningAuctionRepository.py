@@ -10,6 +10,7 @@ class OpeningAuctionRepository:
         self.database = legacy if legacy.exists() else directory / 'opening_auction' / 'review.sqlite3'
 
     def _connect(self):
+        """连接数据库并确保执行记录表存在。"""
         self.database.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(self.database, timeout=15)
         connection.row_factory = sqlite3.Row
@@ -22,6 +23,7 @@ class OpeningAuctionRepository:
 
     @staticmethod
     def _decode(row):
+        """将数据库记录转换为包含原始数据和分析结果的字典。"""
         if row is None:
             return None
         item = dict(row)
@@ -29,7 +31,8 @@ class OpeningAuctionRepository:
             item[key] = json.loads(item[key]) if item[key] else None
         return item
 
-    def claim(self, kind, day, started_at, retry=False):
+    def start_run(self, kind, day, started_at, retry=False):
+        """原子创建执行记录，仅允许数据未就绪的阶段重试，避免重复执行。"""
         with closing(self._connect()) as connection, connection:
             connection.execute('BEGIN IMMEDIATE')
             row = connection.execute('SELECT * FROM runs WHERE kind=? AND trade_date=?', (kind, day)).fetchone()
@@ -42,7 +45,8 @@ class OpeningAuctionRepository:
             return connection.execute("INSERT INTO runs(kind,trade_date,status,started_at) VALUES (?,?,'running',?)",
                                       (kind, day, started_at)).lastrowid
 
-    def finish(self, run_id, status, reason, finished_at, payload=None, result=None, source_review_id=None):
+    def finish_run(self, run_id, status, reason, finished_at, payload=None, result=None, source_review_id=None):
+        """保存仍在执行的任务结果，并关联前序复盘记录。"""
         with closing(self._connect()) as connection, connection:
             connection.execute('''UPDATE runs SET status=?, reason=?, finished_at=?, payload=?, result=?, source_review_id=?
                 WHERE id=? AND status='running' ''',
@@ -50,20 +54,23 @@ class OpeningAuctionRepository:
                                 json.dumps(result, ensure_ascii=False) if result is not None else None, source_review_id, run_id))
 
     def interrupt_running(self, finished_at):
+        """将上次进程遗留的运行中记录标记为中断。"""
         if not self.database.exists():
             return
         with closing(self._connect()) as connection, connection:
             connection.execute("UPDATE runs SET status='interrupted', reason='进程退出前任务未完成，未自动重跑', finished_at=? WHERE status='running'",
                                (finished_at,))
 
-    def get(self, kind, day):
+    def get_run(self, kind, day):
+        """只读查询指定阶段和交易日的完整记录，无记录时返回 None。"""
         if not self.database.exists():
             return None
         with closing(sqlite3.connect(f'{self.database.resolve().as_uri()}?mode=ro', uri=True)) as connection:
             connection.row_factory = sqlite3.Row
             return self._decode(connection.execute('SELECT * FROM runs WHERE kind=? AND trade_date=?', (kind, day)).fetchone())
 
-    def list(self, limit=30, day=None):
+    def list_runs(self, limit=30, day=None):
+        """只读查询最近执行记录，可按交易日筛选。"""
         if not self.database.exists():
             return []
         with closing(sqlite3.connect(f'{self.database.resolve().as_uri()}?mode=ro', uri=True)) as connection:

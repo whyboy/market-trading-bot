@@ -28,6 +28,7 @@ class OpeningAuctionService:
         return self.config.get('enabled', True)
 
     def register(self, timer):
+        """注册复盘、竞价选股和数据补取任务，并标记上次中断记录。"""
         if not self.enabled:
             return
         self.repository.interrupt_running(self.now().isoformat())
@@ -49,12 +50,14 @@ class OpeningAuctionService:
             self.run('selection')
 
     def retry_selection(self):
+        """仅重试当天因竞价数据未就绪而暂停的选股任务。"""
         current = self.now()
-        record = self.repository.get('selection', current.date().isoformat())
+        record = self.repository.get_run('selection', current.date().isoformat())
         if record and record['status'] == 'data_not_ready':
             self.run('selection', retry=True)
 
-    def _context(self, day):
+    def _trading_day(self, day):
+        """读取指定日期的交易日状态及上一交易日，优先复用日历缓存。"""
         cached = self.calendar_context()
         if cached and cached.get('day') == day:
             return cached
@@ -64,16 +67,19 @@ class OpeningAuctionService:
         return {'day': day, 'is_trading_day': day in days, 'previous_trading_day': max(item for item in days if item < day)}
 
     def _finish(self, run_id, status, reason='', payload=None, result=None, source=None):
-        self.repository.finish(run_id, status, reason, self.now().isoformat(), payload, result, source)
+        """记录阶段结束时间并保存结果及前序复盘关联。"""
+        self.repository.finish_run(run_id, status, reason, self.now().isoformat(), payload, result, source)
 
     @staticmethod
-    def _symbols(value):
+    def _validate_symbols(value):
+        """校验证券代码格式和数量，并按原顺序去重。"""
         if not isinstance(value, list) or len(value) > 1000 or any(
                 not isinstance(item, str) or not re.fullmatch(r'\d{6}\.(SH|SZ|BJ)', item) for item in value):
             raise ValueError('复盘观察范围无效')
         return list(dict.fromkeys(value))
 
     def run(self, kind, retry=False):
+        """按交易日和时间窗口执行复盘或竞价选股，并保存阶段结果。"""
         if kind not in ('review', 'selection'):
             raise ValueError('未知的复盘阶段')
         if not self.enabled or (self.stop_event and self.stop_event.is_set()):
@@ -83,13 +89,13 @@ class OpeningAuctionService:
         due = self.review_time if kind == 'review' else self.selection_time
         if current.time() < due:
             return
-        run_id = self.repository.claim(kind, day.isoformat(), current.isoformat(), retry)
+        run_id = self.repository.start_run(kind, day.isoformat(), current.isoformat(), retry)
         if run_id is None:
             return
         source_id = None
         payload = None
         try:
-            context = self._context(day)
+            context = self._trading_day(day)
             if not context['is_trading_day']:
                 self._finish(run_id, 'skipped', '休市日，不重复使用上一交易日行情')
                 return
@@ -97,7 +103,7 @@ class OpeningAuctionService:
                 self._finish(run_id, 'missed', '已过竞价分析窗口，不补采开盘后的数据')
                 return
             if kind == 'review':
-                if not self.provider.configured():
+                if not self.provider.is_configured():
                     self._finish(run_id, 'missing_configuration', '未配置同花顺 API Key')
                     return
                 payload = self.provider.collect_review(day)
@@ -107,17 +113,17 @@ class OpeningAuctionService:
                     return
                 if not isinstance(result, dict) or not isinstance(result.get('summary'), str):
                     raise ValueError('复盘规则输出格式无效')
-                result['watch_symbols'] = self._symbols(result.get('watch_symbols'))
+                result['watch_symbols'] = self._validate_symbols(result.get('watch_symbols'))
             else:
                 previous = context['previous_trading_day'].isoformat()
-                source = self.repository.get('review', previous)
+                source = self.repository.get_run('review', previous)
                 source_id = source['id'] if source else None
                 if source is None or source['status'] != 'success':
                     reason = '上一交易日复盘尚未就绪，等待复盘规则或数据' if source else '缺少上一交易日复盘，不使用更早的结果代替'
                     self._finish(run_id, 'blocked', reason, source=source_id)
                     return
-                symbols = self._symbols(source['result'].get('watch_symbols'))
-                if not self.provider.configured():
+                symbols = self._validate_symbols(source['result'].get('watch_symbols'))
+                if not self.provider.is_configured():
                     self._finish(run_id, 'missing_configuration', '未配置同花顺 API Key', source=source_id)
                     return
                 payload = self.provider.collect_auction(day, symbols) if symbols else {
@@ -141,6 +147,7 @@ class OpeningAuctionService:
             self._finish(run_id, 'failed', '日历、数据采集或规则执行失败；未产生有效结果', payload, source=source_id)
 
     def status(self, timer=None):
+        """返回策略配置、数据源状态及各阶段下次执行时间。"""
         jobs = {}
         if timer:
             for kind in ('review', 'selection'):
@@ -149,5 +156,5 @@ class OpeningAuctionService:
                 jobs[kind] = next_time.isoformat() if next_time else None
         return {'enabled': self.enabled, 'timezone': 'Asia/Shanghai', 'review_time': self.review_time.isoformat(),
                 'selection_time': self.selection_time.isoformat(), 'selection_deadline': self.deadline.isoformat(),
-                'mcp_configured': self.provider.configured(), 'rules_version': self.rules.version,
+                'mcp_configured': self.provider.is_configured(), 'rules_version': self.rules.version,
                 'next_runs': jobs, 'server_time': self.now().isoformat()}

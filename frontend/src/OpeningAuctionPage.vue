@@ -25,6 +25,7 @@ async function request<T>(path: string, signal: AbortSignal): Promise<T> {
   if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : '请求失败，请稍后重试。')
   return result
 }
+// 同时刷新计划和记录，避免重复请求覆盖页面状态。
 async function refresh() {
   if (busy.value || stopped) return
   busy.value = true; error.value = ''
@@ -38,12 +39,13 @@ async function refresh() {
     if (stopped) return
     status.value = nextStatus; runs.value = nextRuns
     if (selected.value && !nextRuns.some(item => item.id === selected.value?.id)) { detailRequest++; detailController?.abort(); selected.value = null; detailLoading.value = false }
-    else if (selected.value) void open(selected.value)
+    else if (selected.value) void openRun(selected.value)
   } catch (cause) {
     if (!stopped) error.value = cause instanceof Error && cause.name !== 'AbortError' ? cause.message : '请求超时，请重试。'
   } finally { clearTimeout(timeout); busy.value = false }
 }
-async function open(run: Run) {
+// 取消旧详情请求，确保快速切换记录时只显示最新选择。
+async function openRun(run: Run) {
   const id = ++detailRequest
   detailController?.abort(); detailController = new AbortController()
   const current = detailController, timeout = setTimeout(() => current.abort(), 15000)
@@ -76,7 +78,7 @@ onUnmounted(() => { stopped = true; clearInterval(timer); controller?.abort(); d
     <section class="review-records"><div class="review-section-title"><div><h2>执行记录</h2><p class="review-muted">周末和节假日按交易日历跳过，晨间关联上一交易日的复盘。</p></div><button :disabled="busy" @click="refresh">{{ busy ? '刷新中…' : '刷新' }}</button></div>
       <div class="review-filters"><label>交易日期<input v-model="day" type="date" @change="changeDay" /></label><label>任务阶段<select v-model="phase"><option value="">全部阶段</option><option value="review">晚间复盘</option><option value="selection">竞价分析与选股</option></select></label><span class="review-muted">最近 {{ runs.length }} 条 · 每15秒刷新</span></div>
       <div v-if="!visible.length" class="review-empty" role="status"><strong>{{ busy ? '正在读取记录…' : error ? '暂时无法读取记录' : '暂无执行记录' }}</strong><p>{{ day || phase ? '当前筛选条件下没有记录。' : '任务执行后，复盘与竞价分析的进度将在这里显示。' }}</p></div>
-      <div v-else class="review-table-wrap"><table><thead><tr><th>交易日</th><th>阶段</th><th>状态</th><th>说明</th><th>开始时间</th><th></th></tr></thead><tbody><tr v-for="run in visible" :key="run.id" :class="{ chosen: selected?.id === run.id }"><td>{{ run.trade_date }}</td><td>{{ run.kind === 'review' ? '晚间复盘' : '竞价分析' }}</td><td><span class="review-badge" :class="run.status">{{ labels[run.status] ?? run.status }}</span></td><td class="review-reason">{{ run.reason || '—' }}</td><td>{{ timestamp(run.started_at) }}</td><td><button @click="open(run)">查看</button></td></tr></tbody></table></div>
+      <div v-else class="review-table-wrap"><table><thead><tr><th>交易日</th><th>阶段</th><th>状态</th><th>说明</th><th>开始时间</th><th></th></tr></thead><tbody><tr v-for="run in visible" :key="run.id" :class="{ chosen: selected?.id === run.id }"><td>{{ run.trade_date }}</td><td>{{ run.kind === 'review' ? '晚间复盘' : '竞价分析' }}</td><td><span class="review-badge" :class="run.status">{{ labels[run.status] ?? run.status }}</span></td><td class="review-reason">{{ run.reason || '—' }}</td><td>{{ timestamp(run.started_at) }}</td><td><button @click="openRun(run)">查看</button></td></tr></tbody></table></div>
     </section>
     <section v-if="selected" class="review-detail" aria-label="执行详情"><div class="review-section-title"><h2>{{ selected.trade_date }} · {{ selected.kind === 'review' ? '晚间复盘' : '竞价分析' }}</h2><button @click="detailRequest++; detailController?.abort(); selected = null">收起</button></div><p v-if="detailLoading" role="status">正在读取详情…</p><p v-if="detailError" class="review-error" role="alert">{{ detailError }}</p><p class="review-muted">{{ selected.reason || '任务已完成。' }}</p><dl class="review-detail-meta"><div><dt>记录编号</dt><dd>#{{ selected.id }}</dd></div><div><dt>前序复盘</dt><dd>{{ selected.source_review_id ? `#${selected.source_review_id}` : '—' }}</dd></div><div><dt>结束时间</dt><dd>{{ timestamp(selected.finished_at) }}</dd></div><div><dt>尝试次数</dt><dd>{{ selected.attempts }}</dd></div></dl><pre v-if="selected.result">{{ pretty(selected.result) }}</pre><p v-else class="review-muted">暂无规则分析结果。</p><details v-if="selected.payload"><summary>查看已采集数据</summary><pre>{{ pretty(selected.payload) }}</pre></details></section>
     <footer>23:00 复盘 → 下一交易日 09:25 竞价分析 · 当前阶段仅供研究</footer>

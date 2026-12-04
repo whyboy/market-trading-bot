@@ -10,10 +10,12 @@ class FuyaoMcpClient:
     endpoint = 'https://fuyao.aicubes.cn/mcp/a-share'
 
     @staticmethod
-    def configured():
+    def is_configured():
+        """检查环境变量中是否已配置同花顺 API Key。"""
         return bool(os.environ.get('HITHINK_FINANCE_API_KEY', '').strip())
 
-    async def _session_call(self, operation):
+    async def _with_session(self, operation):
+        """建立限时 MCP 会话，校验工具响应后执行采集操作。"""
         # 延迟导入：未启用复盘时不要求加载 MCP 依赖。
         import httpx
 
@@ -52,6 +54,7 @@ class FuyaoMcpClient:
 
     @staticmethod
     def _validate_pool(pages):
+        """校验股票池分页数量和代码唯一性，返回合并后的记录。"""
         first = pages[0]['data']
         total = first['pagination']['total']
         rows = [row for page in pages for row in page['data']['item']]
@@ -61,6 +64,7 @@ class FuyaoMcpClient:
         return rows
 
     def collect_review(self, day):
+        """采集指定交易日的涨停、跌停、炸板全量分页及连板天梯。"""
         async def collect(call):
             date_ms = int(datetime.combine(day, time(), SHANGHAI).timestamp() * 1000)
             result = {'trade_date': day.isoformat(), 'sources': {}, 'scope': '同花顺原始股票池口径'}
@@ -77,9 +81,10 @@ class FuyaoMcpClient:
                 result['sources'][pool] = {'pages': pages, 'count': len(rows)}
             result['sources']['ladder'] = await call('get_a_share_special_data_limit_up_ladder', {})
             return result
-        return asyncio.run(self._session_call(collect))
+        return asyncio.run(self._with_session(collect))
 
     def collect_auction(self, day, symbols):
+        """按百只分批采集竞价终态，仅在全部标的齐全时返回就绪。"""
         async def collect(call):
             batches = []
             for offset in range(0, len(symbols), 100):
@@ -93,4 +98,4 @@ class FuyaoMcpClient:
                     return {'trade_date': day.isoformat(), 'ready': False, 'batches': batches + [response]}
                 batches.append(response)
             return {'trade_date': day.isoformat(), 'ready': True, 'batches': batches}
-        return asyncio.run(self._session_call(collect))
+        return asyncio.run(self._with_session(collect))

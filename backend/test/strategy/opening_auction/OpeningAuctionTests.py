@@ -24,7 +24,7 @@ class OpeningAuctionTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.current = datetime(2026, 12, 4, 23, tzinfo=SHANGHAI)
         self.provider = Mock(spec=FuyaoMcpClient)
-        self.provider.configured.return_value = True
+        self.provider.is_configured.return_value = True
         self.provider.collect_review.return_value = {'trade_date': '2026-12-04', 'sources': {}}
         self.provider.collect_auction.return_value = {'trade_date': '2026-12-07', 'ready': True, 'batches': []}
         self.settings = {'market': {}, 'storage': {'data_dir': 'data'}}
@@ -47,10 +47,10 @@ class OpeningAuctionTests(unittest.TestCase):
         repository = OpeningAuctionRepository(self.root)
         self.assertEqual(repository.database, self.root / 'opening_auction' / 'review.sqlite3')
         repository.database = legacy
-        repository.claim('review', '2026-12-04', self.current.isoformat(), False)
+        repository.start_run('review', '2026-12-04', self.current.isoformat(), False)
         restored = OpeningAuctionRepository(self.root)
         self.assertEqual(restored.database, legacy)
-        self.assertIsNotNone(restored.get('review', '2026-12-04'))
+        self.assertIsNotNone(restored.get_run('review', '2026-12-04'))
 
     def enable_rules(self):
         rules = Mock(spec=OpeningAuctionStrategy)
@@ -61,13 +61,13 @@ class OpeningAuctionTests(unittest.TestCase):
         return rules
 
     def test_read_only_views_do_not_create_database(self):
-        self.assertIsNone(self.service.repository.get('review', '2026-12-04'))
-        self.assertEqual(self.service.repository.list(), [])
+        self.assertIsNone(self.service.repository.get_run('review', '2026-12-04'))
+        self.assertEqual(self.service.repository.list_runs(), [])
         self.assertFalse(self.service.repository.database.exists())
 
     def test_default_review_preserves_data_without_faking_analysis(self):
         self.service.run('review')
-        record = self.service.repository.get('review', '2026-12-04')
+        record = self.service.repository.get_run('review', '2026-12-04')
         self.assertEqual(record['status'], 'awaiting_rules')
         self.assertIsNone(record['result'])
         self.assertEqual(record['payload']['trade_date'], '2026-12-04')
@@ -75,18 +75,18 @@ class OpeningAuctionTests(unittest.TestCase):
         self.provider.collect_review.assert_called_once()
 
     def test_missing_key_is_visible_without_network(self):
-        self.provider.configured.return_value = False
+        self.provider.is_configured.return_value = False
         self.service.run('review')
-        self.assertEqual(self.service.repository.list()[0]['status'], 'missing_configuration')
+        self.assertEqual(self.service.repository.list_runs()[0]['status'], 'missing_configuration')
         self.provider.collect_review.assert_not_called()
 
     def test_friday_review_is_monday_dependency(self):
         rules = self.enable_rules()
         self.service.run('review')
-        source = self.service.repository.get('review', '2026-12-04')
+        source = self.service.repository.get_run('review', '2026-12-04')
         self.monday()
         self.service.run('selection')
-        record = self.service.repository.get('selection', '2026-12-07')
+        record = self.service.repository.get_run('selection', '2026-12-07')
         self.assertEqual(record['status'], 'success')
         self.assertEqual(record['source_review_id'], source['id'])
         self.provider.collect_auction.assert_called_once_with(date(2026, 12, 7), ['600519.SH'])
@@ -98,7 +98,7 @@ class OpeningAuctionTests(unittest.TestCase):
         self.service.run('review')
         self.monday()
         self.service.run('selection')
-        record = self.service.repository.get('selection', '2026-12-07')
+        record = self.service.repository.get_run('selection', '2026-12-07')
         self.assertEqual(record['status'], 'blocked')
         self.assertIsNotNone(record['source_review_id'])
         self.provider.collect_auction.assert_not_called()
@@ -109,7 +109,7 @@ class OpeningAuctionTests(unittest.TestCase):
         self.service.run('review')
         self.monday()
         self.service.run('selection')
-        record = self.service.repository.get('selection', '2026-12-07')
+        record = self.service.repository.get_run('selection', '2026-12-07')
         self.assertEqual(record['status'], 'blocked')
         self.assertIsNone(record['source_review_id'])
         self.provider.collect_auction.assert_not_called()
@@ -118,7 +118,7 @@ class OpeningAuctionTests(unittest.TestCase):
         self.current = datetime(2026, 12, 5, 23, tzinfo=SHANGHAI)
         self.service.run('review')
         self.service.run('selection')
-        self.assertEqual({r['status'] for r in self.service.repository.list()}, {'skipped'})
+        self.assertEqual({r['status'] for r in self.service.repository.list_runs()}, {'skipped'})
         self.provider.collect_review.assert_not_called()
         self.provider.collect_auction.assert_not_called()
 
@@ -127,17 +127,17 @@ class OpeningAuctionTests(unittest.TestCase):
         self.service.run('review')
         self.current = self.current.replace(hour=9, minute=24)
         self.service.run('selection')
-        self.assertEqual(self.service.repository.list(), [])
+        self.assertEqual(self.service.repository.list_runs(), [])
 
     def test_startup_after_open_marks_selection_missed(self):
         self.enable_rules()
         self.service.run('review')
         self.monday(30)
         self.service.recover()
-        record = self.service.repository.get('selection', '2026-12-07')
+        record = self.service.repository.get_run('selection', '2026-12-07')
         self.assertEqual(record['status'], 'missed')
         self.provider.collect_auction.assert_not_called()
-        self.assertIsNone(self.service.repository.get('review', '2026-12-07'))
+        self.assertIsNone(self.service.repository.get_run('review', '2026-12-07'))
 
     def test_auction_not_ready_retries_only_within_window(self):
         rules = self.enable_rules()
@@ -145,12 +145,12 @@ class OpeningAuctionTests(unittest.TestCase):
         self.monday()
         self.provider.collect_auction.return_value = {'ready': False, 'batches': []}
         self.service.run('selection')
-        self.assertEqual(self.service.repository.list()[0]['status'], 'data_not_ready')
+        self.assertEqual(self.service.repository.list_runs()[0]['status'], 'data_not_ready')
         rules.select.assert_not_called()
         self.provider.collect_auction.return_value = {'ready': True, 'batches': []}
         self.current += timedelta(seconds=20)
         self.service.retry_selection()
-        record = self.service.repository.list()[0]
+        record = self.service.repository.list_runs()[0]
         self.assertEqual(record['status'], 'success')
         self.assertEqual(record['attempts'], 2)
         self.service.retry_selection()
@@ -164,7 +164,7 @@ class OpeningAuctionTests(unittest.TestCase):
         self.service.run('selection')
         self.monday(30)
         self.service.retry_selection()
-        self.assertEqual(self.service.repository.list()[0]['status'], 'missed')
+        self.assertEqual(self.service.repository.list_runs()[0]['status'], 'missed')
         self.provider.collect_auction.assert_called_once()
 
     def test_fetch_finishing_after_deadline_cannot_select(self):
@@ -176,16 +176,16 @@ class OpeningAuctionTests(unittest.TestCase):
             return {'ready': True}
         self.provider.collect_auction.side_effect = fetch
         self.service.run('selection')
-        self.assertEqual(self.service.repository.list()[0]['status'], 'missed')
+        self.assertEqual(self.service.repository.list_runs()[0]['status'], 'missed')
         rules.select.assert_not_called()
 
     def test_restart_keeps_completed_data_and_marks_interrupted(self):
         self.service.run('review')
-        self.service.repository.claim('selection', '2026-12-07', self.current.isoformat())
+        self.service.repository.start_run('selection', '2026-12-07', self.current.isoformat())
         self.service.repository.interrupt_running(self.current.isoformat())
-        self.assertEqual(self.service.repository.get('selection', '2026-12-07')['status'], 'interrupted')
-        self.assertEqual(self.service.repository.get('review', '2026-12-04')['status'], 'awaiting_rules')
-        self.assertIsNone(self.service.repository.claim('review', '2026-12-04', self.current.isoformat()))
+        self.assertEqual(self.service.repository.get_run('selection', '2026-12-07')['status'], 'interrupted')
+        self.assertEqual(self.service.repository.get_run('review', '2026-12-04')['status'], 'awaiting_rules')
+        self.assertIsNone(self.service.repository.start_run('review', '2026-12-04', self.current.isoformat()))
 
     def test_concurrent_triggers_only_collect_once(self):
         entered, release = threading.Event(), threading.Event()
@@ -204,12 +204,12 @@ class OpeningAuctionTests(unittest.TestCase):
             thread.join(5)
         self.assertFalse(thread.is_alive())
         self.provider.collect_review.assert_called_once()
-        self.assertEqual(len(self.service.repository.list()), 1)
+        self.assertEqual(len(self.service.repository.list_runs()), 1)
 
     def test_provider_errors_do_not_persist_secrets(self):
         self.provider.collect_review.side_effect = RuntimeError('Authorization: test-sensitive-value')
         self.service.run('review')
-        record = self.service.repository.list()[0]
+        record = self.service.repository.list_runs()[0]
         self.assertEqual(record['status'], 'failed')
         self.assertNotIn('test-sensitive-value', str(record))
 
@@ -225,7 +225,7 @@ class OpeningAuctionTests(unittest.TestCase):
         disabled.register(empty)
         disabled.run('review')
         self.assertEqual(empty.get_jobs(), [])
-        self.assertEqual(self.service.repository.list(), [])
+        self.assertEqual(self.service.repository.list_runs(), [])
 
     def test_auction_requires_final_complete_data(self):
         client = FuyaoMcpClient()
@@ -233,13 +233,13 @@ class OpeningAuctionTests(unittest.TestCase):
             async def call(name, arguments):
                 return {'data': {'data_status': 'not_ready', 'auction_phase': 'final', 'item': []}}
             return await operation(call)
-        with patch.object(client, '_session_call', side_effect=fake_session):
+        with patch.object(client, '_with_session', side_effect=fake_session):
             self.assertFalse(client.collect_auction(date(2026, 12, 7), ['600519.SH'])['ready'])
         async def incomplete_session(operation):
             async def call(name, arguments):
                 return {'data': {'data_status': 'ready', 'auction_phase': 'final', 'item': [{'thscode': '000001.SZ'}]}}
             return await operation(call)
-        with patch.object(client, '_session_call', side_effect=incomplete_session):
+        with patch.object(client, '_with_session', side_effect=incomplete_session):
             self.assertFalse(client.collect_auction(date(2026, 12, 7), ['600519.SH'])['ready'])
 
     def test_pool_completeness_rejects_duplicates(self):
@@ -260,8 +260,8 @@ class OpeningAuctionTests(unittest.TestCase):
                 self.assertEqual(status['timezone'], 'Asia/Shanghai')
                 self.assertFalse((self.root / 'data').exists())
                 repository = OpeningAuctionRepository(self.root / 'data')
-                run_id = repository.claim('review', '2026-12-04', self.current.isoformat())
-                repository.finish(run_id, 'awaiting_rules', '等待规则', self.current.isoformat(), {'sources': {}})
+                run_id = repository.start_run('review', '2026-12-04', self.current.isoformat())
+                repository.finish_run(run_id, 'awaiting_rules', '等待规则', self.current.isoformat(), {'sources': {}})
                 rows = client.get('/api/opening-auction/runs?day=2026-12-04').json()
                 self.assertEqual(len(rows), 1)
                 self.assertNotIn('payload', rows[0])

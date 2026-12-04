@@ -7,9 +7,9 @@ class OpeningAuctionStrategy:
     version = 'unconfigured'
 
     def review(self, trade_date, market_data):
-        """后续返回包含 summary 与 watch_symbols 的复盘结果；None 表示尚未配置。"""
+        """根据晚间行情生成复盘摘要和观察名单，规则未配置时返回 None。"""
         return None
 
     def select(self, trade_date, previous_review, auction_data):
-        """后续返回包含 summary 与 selections 的选股结果；None 表示尚未配置。"""
+        """结合上一交易日复盘和竞价数据生成选股结果，规则未配置时返回 None。"""
         return None
