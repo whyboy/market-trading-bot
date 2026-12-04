@@ -11,7 +11,7 @@ from market_trading_bot.market.MarketProvider import MarketProvider, SHANGHAI
 from market_trading_bot.notification.PushNotifier import PushNotifier
 from market_trading_bot.service.AccountService import AccountService
 from market_trading_bot.service.BenchmarkService import BenchmarkService
-from market_trading_bot.strategy.ETFRotationStrategyImpl import ETFRotationStrategyImpl
+from market_trading_bot.strategy.etf_rotation.ETFRotationStrategy import ETFRotationStrategy
 from market_trading_bot.task.CandleRefreshTask import CandleRefreshTask
 from market_trading_bot.task.DailyAccountSettlementTask import DailyAccountSettlementTask
 from market_trading_bot.task.DailySummaryTask import DailySummaryTask
@@ -217,7 +217,7 @@ class TaskScheduler:
             raise ValueError('当前仅支持ETF轮动模拟账户')
         data_dir = self.root / self.settings['storage']['data_dir']
         return TradingTask(
-            strategy=ETFRotationStrategyImpl(config['parameters']),
+            strategy=ETFRotationStrategy(config['parameters']),
             market=MarketProvider(self.settings['market']),
             executor=TradeExecutor(instance['execution'], config['instruments']),
             account_store=AccountService(data_dir, instance['id'], strategy_id),
