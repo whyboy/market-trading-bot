@@ -53,7 +53,7 @@ Python 容器 :8091：运行模拟策略、行情监控和打板研究调度
 
 ## 策略研究文档
 
-- [同花顺 MCP 打板复盘方案](docs/strategies/limit-up-review.md)：每日北京时间23点复盘与下一交易日09:25竞价分析的框架、接入测试和数据口径。页面为 `/limit-up`；具体规则和自动交易未实现。
+- [打板研究框架](backend/dev/market_trading_bot/strategy/limit-up-prompt.md)：每日北京时间23点复盘与下一交易日09:25竞价分析的框架、接入测试和数据口径。页面为 `/limit-up`；具体规则和自动交易未实现。
 
 ### 打板研究框架
 
