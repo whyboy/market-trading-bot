@@ -51,18 +51,6 @@ Python 容器 :8091：运行模拟策略、行情监控和开盘集合竞价研�
 
 查询运行状态与日志：`docker compose --profile gateway ps`、`docker compose --profile gateway logs --tail=100`。网关接口、会话限制与本地运行详见 [交易网关文档](trading-gateway/README.md)。
 
-## 策略研究文档
-
-- [MCP 使用说明](backend/dev/market_trading_bot/strategy/opening_auction/opening-auction-prompt.md)：同花顺 MCP 接入方式、功能范围和项目已接入调用；具体集合竞价策略后续补充。
-
-### 开盘集合竞价研究框架
-
-访问 `http://<服务器地址>:8080/opening-auction` 查看计划和执行记录。任务使用北京时间：交易日23:00采集行情并调用复盘规则，下一交易日09:25根据前次复盘调用竞价分析与选股规则。当前规则接口返回“待定义”，不生成虚假结论。
-
-在宿主机私密环境中配置 `HITHINK_FINANCE_API_KEY`，Compose会将它传入Python服务；不要把真实密钥提交到Git。未配置时任务记录“待配置数据源”，其他服务正常运行。配置后需重建/重新创建 `trading` 容器。
-
-调度配置在 `global.json` 的 `opening_auction` 中；执行记录存于数据卷的 `opening_auction/review.sqlite3`。竞价只在09:25至09:30窗口执行，周末节假日跳过，晨间只读取上一交易日的成功复盘。
-
 ## 策略简介
 
 每日任务按北京时间依次执行：
@@ -444,10 +432,15 @@ npm run build --prefix frontend
 
 监控和交易页面按路径分别加载组件与样式，登录和退出均不会替换监控首页。
 
-### 开盘集合竞价策略命名
+## 开盘集合竞价策略
 
-`strategy/opening_auction/OpeningAuctionStrategy.py` 中的 `OpeningAuctionStrategy` 提供晚间 `review()` 与次日竞价 `select()` 入口，由现有 `strategy/opening_auction/OpeningAuctionService.py` 负责调度和采集。具体规则尚未定义，默认仍返回待配置，不产生选股结果或自动交易。MCP 接入说明见 [MCP 使用说明](backend/dev/market_trading_bot/strategy/opening_auction/opening-auction-prompt.md)。
+策略分为晚间复盘和早晨选股两个阶段，均使用北京时间：
 
-ETF 轮动沿用 main 中的 `ETFRotationStrategy.py` / `ETFRotationStrategy`；策略数据结构保留于 `strategy/etf_rotation/StrategyData.py`。集合竞价流程使用 `strategy/opening_auction/OpeningAuctionService.py`、`repository/OpeningAuctionRepository.py`，页面为 `/opening-auction`，只读 API 前缀为 `/api/opening-auction`，配置为 `global.json.opening_auction`。旧配置键 `limit_up_review` 和旧页面/API 地址继续兼容；已有 `limit_up_review/review.sqlite3` 会继续读取，新安装使用 `opening_auction/review.sqlite3`。具体交易规则和模拟账户后续接入。
+- **交易日晚上 23:00**：采集当日市场数据，进行每日复盘，为下一交易日准备观察名单。
+- **下一交易日早晨 09:25**：结合上一交易日的复盘结果和开盘集合竞价数据进行选股；竞价数据只在 09:25 至 09:30 的窗口内采集，周末及节假日跳过。
 
-集合竞价查询按层调用：`app.py` → `service/OpeningAuctionQueryService.py` → `repository/OpeningAuctionRepository.py`。Repository 负责数据库读写，查询 Service 负责阶段校验、摘要字段裁剪及详情查询，接口负责 HTTP 参数、响应头和状态码。三个集合竞价接口在 `app.py` 中按状态、列表、详情连续排列，兼容地址紧贴对应接口；策略目录中的 `OpeningAuctionService` 继续负责两阶段执行流程。
+数据来源为**同花顺金融数据 MCP**：晚间采集涨停池、跌停池、炸板池和连板天梯，早晨采集观察标的的集合竞价快照。接入方式及可用功能见 [MCP 使用说明](backend/dev/market_trading_bot/strategy/opening_auction/opening-auction-prompt.md)。
+
+当前已完成数据采集、两阶段调度和执行记录查询，具体复盘与选股规则后续补充；规则未配置时显示待定义，暂不产出选股结论或自动交易。早晨选股依赖上一交易日的成功复盘结果。
+
+访问 `/opening-auction` 查看任务计划和执行记录。数据源密钥通过环境变量 `HITHINK_FINANCE_API_KEY` 配置，调度时间位于 `config/global.json` 的 `opening_auction` 配置项。
