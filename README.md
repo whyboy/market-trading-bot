@@ -112,7 +112,8 @@ market-trading-bot/
 │   │       │   └── OpeningAuctionRepository.py
 │   │       ├── service/                  # 账户与每日结果服务
 │   │       │   ├── AccountService.py
-│   │       │   └── DailyResultsService.py
+│   │       │   ├── DailyResultsService.py
+│   │       │   └── OpeningAuctionQueryService.py
 │   │       ├── log/StrategyLogger.py      # 日志处理代码
 │   │       ├── market/                    # 行情适配及数据
 │   │       │   ├── MarketData.py            # MarketData、DailyClose
@@ -448,3 +449,5 @@ npm run build --prefix frontend
 `strategy/opening_auction/OpeningAuctionStrategy.py` 中的 `OpeningAuctionStrategy` 提供晚间 `review()` 与次日竞价 `select()` 入口，由现有 `strategy/opening_auction/OpeningAuctionService.py` 负责调度和采集。具体规则尚未定义，默认仍返回待配置，不产生选股结果或自动交易。策略说明见 [开盘集合竞价策略](backend/dev/market_trading_bot/strategy/opening_auction/opening-auction-prompt.md)。
 
 ETF 轮动沿用 main 中的 `ETFRotationStrategy.py` / `ETFRotationStrategy`；策略数据结构保留于 `strategy/etf_rotation/StrategyData.py`。集合竞价流程使用 `strategy/opening_auction/OpeningAuctionService.py`、`repository/OpeningAuctionRepository.py`，页面为 `/opening-auction`，只读 API 前缀为 `/api/opening-auction`，配置为 `global.json.opening_auction`。旧配置键 `limit_up_review` 和旧页面/API 地址继续兼容；已有 `limit_up_review/review.sqlite3` 会继续读取，新安装使用 `opening_auction/review.sqlite3`。具体交易规则和模拟账户后续接入。
+
+集合竞价查询按层调用：`app.py` → `service/OpeningAuctionQueryService.py` → `repository/OpeningAuctionRepository.py`。Repository 负责数据库读写，查询 Service 负责阶段校验、摘要字段裁剪及详情查询，接口负责 HTTP 参数、响应头和状态码。三个集合竞价接口在 `app.py` 中按状态、列表、详情连续排列，兼容地址紧贴对应接口；策略目录中的 `OpeningAuctionService` 继续负责两阶段执行流程。

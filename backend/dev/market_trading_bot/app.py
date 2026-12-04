@@ -8,11 +8,11 @@ from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from market_trading_bot.market.MarketProvider import SHANGHAI
-from market_trading_bot.repository.OpeningAuctionRepository import OpeningAuctionRepository
 from market_trading_bot.service.AccountService import AccountService
 from market_trading_bot.service.BenchmarkService import BenchmarkService
 from market_trading_bot.service.DailyResultsService import DailyResultsService
 from market_trading_bot.service.ETFPremiumService import ETFPremiumService
+from market_trading_bot.service.OpeningAuctionQueryService import OpeningAuctionQueryService
 from market_trading_bot.strategy.opening_auction.OpeningAuctionService import OpeningAuctionService
 from market_trading_bot.TaskScheduler import TaskScheduler
 from pathlib import Path
@@ -70,21 +70,18 @@ def opening_auction_status(response: Response):
 def opening_auction_runs(response: Response, day: date | None = None, limit: int = Query(30, ge=1, le=100)):
     response.headers['Cache-Control'] = 'no-store'
     settings = load_settings()
-    rows = OpeningAuctionRepository(ROOT / settings['storage']['data_dir']).list(limit, day.isoformat() if day else None)
-    return [{key: value for key, value in row.items() if key != 'payload'} for row in rows]
+    return OpeningAuctionQueryService(ROOT / settings['storage']['data_dir']).list_runs(day, limit)
 
 
 @app.get('/api/limit-up/runs/{kind}/{day}', include_in_schema=False)
 @app.get('/api/opening-auction/runs/{kind}/{day}')
 def opening_auction_run(kind: str, day: date, response: Response):
     response.headers['Cache-Control'] = 'no-store'
-    if kind not in ('review', 'selection'):
-        raise HTTPException(404, '未知任务阶段')
     settings = load_settings()
-    row = OpeningAuctionRepository(ROOT / settings['storage']['data_dir']).get(kind, day.isoformat())
-    if row is None:
-        raise HTTPException(404, '执行记录不存在')
-    return row
+    try:
+        return OpeningAuctionQueryService(ROOT / settings['storage']['data_dir']).get_run(kind, day)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
 
 
 @app.get('/api/strategies')
