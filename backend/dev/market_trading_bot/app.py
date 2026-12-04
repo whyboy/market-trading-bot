@@ -70,7 +70,7 @@ def opening_auction_runs(response: Response, day: date | None = None, limit: int
     """返回执行记录摘要，按交易日筛选并限制数量。"""
     response.headers['Cache-Control'] = 'no-store'
     settings = load_settings()
-    return OpeningAuctionQueryService(ROOT / settings['storage']['data_dir']).list_runs(day, limit)
+    return OpeningAuctionQueryService(ROOT / settings['storage']['data_dir']).list_runs(day=day, limit=limit)
 
 
 @app.get('/api/opening-auction/runs/{kind}/{day}')

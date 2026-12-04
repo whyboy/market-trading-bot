@@ -248,7 +248,8 @@ class OpeningAuctionTests(unittest.TestCase):
                 self.assertFalse((self.root / 'data').exists())
                 repository = OpeningAuctionRepository(self.root / 'data')
                 run_id = repository.start_run('evening_summary', '2026-12-04', self.current.isoformat())
-                repository.finish_run(run_id, 'awaiting_rules', '等待规则', self.current.isoformat(), {'sources': {}})
+                repository.finish_run(run_id=run_id, status='awaiting_rules', reason='等待规则',
+                                      finished_at=self.current.isoformat(), payload={'sources': {}})
                 rows = client.get('/api/opening-auction/runs?day=2026-12-04').json()
                 self.assertEqual(len(rows), 1)
                 self.assertNotIn('payload', rows[0])
@@ -267,7 +268,8 @@ class OpeningAuctionTests(unittest.TestCase):
         started = self.current.isoformat()
         for kind, day in [('evening_summary', '2026-12-04'), ('evening_summary', '2026-12-07'), ('open_auction', '2026-12-07')]:
             run_id = repository.start_run(kind, day, started)
-            repository.finish_run(run_id, 'success', '', started, result={'summary': day})
+            repository.finish_run(run_id=run_id, status='success', reason='',
+                                  finished_at=started, result={'summary': day})
         calendar = lambda day: {'previous_trading_day': date(2026, 12, 4), 'is_trading_day': True}
         result = OpeningAuctionQueryService(self.root).get_day(date(2026, 12, 7), calendar)
         self.assertEqual(result['evening_summary']['trade_date'], '2026-12-04')

@@ -68,7 +68,7 @@ class OpeningAuctionRepository:
             connection.row_factory = sqlite3.Row
             return self._decode(connection.execute('SELECT * FROM runs WHERE kind=? AND trade_date=?', (kind, day)).fetchone())
 
-    def list_runs(self, limit=30, day=None):
+    def list_runs(self, day=None, limit=30):
         """只读查询最近执行记录，可按交易日筛选。"""
         if not self.database.exists():
             return []

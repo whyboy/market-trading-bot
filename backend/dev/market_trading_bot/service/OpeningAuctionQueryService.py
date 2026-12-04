@@ -10,7 +10,7 @@ class OpeningAuctionQueryService:
         """按交易日查询记录摘要，列表不包含原始采集数据。"""
         if not 1 <= limit <= 100:
             raise ValueError('查询数量必须在1至100之间')
-        rows = self.repository.list_runs(limit, day.isoformat() if day else None)
+        rows = self.repository.list_runs(day=day.isoformat() if day else None, limit=limit)
         return [{key: value for key, value in row.items() if key != 'payload'} for row in rows]
 
     def get_run(self, kind, day):

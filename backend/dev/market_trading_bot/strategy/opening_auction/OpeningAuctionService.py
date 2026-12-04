@@ -68,7 +68,9 @@ class OpeningAuctionService:
 
     def _finish(self, run_id, status, reason='', payload=None, result=None, source=None):
         """记录阶段结束时间并保存结果及前序复盘关联。"""
-        self.repository.finish_run(run_id, status, reason, self.now().isoformat(), payload, result, source)
+        self.repository.finish_run(
+            run_id=run_id, status=status, reason=reason, finished_at=self.now().isoformat(),
+            payload=payload, result=result, source_evening_summary_id=source)
 
     @staticmethod
     def _validate_symbols(value):
