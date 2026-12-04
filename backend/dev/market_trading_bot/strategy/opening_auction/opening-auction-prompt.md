@@ -56,7 +56,7 @@ PY
 | 适配器方法 | 实际使用的 MCP 工具 |
 |---|---|
 | `collect_evening_summary(day)` | `get_a_share_special_data_limit_up_pool`、`get_a_share_special_data_limit_down_pool`、`get_a_share_special_data_limit_break_pool`、`get_a_share_special_data_limit_up_ladder` |
-| `collect_open_auction(day, symbols)` | `get_a_share_auction_snapshot` |
+| `collect_opening_auction(day, symbols)` | `get_a_share_auction_snapshot` |
 
 晚间采集校验股票池分页总数及代码唯一性；竞价采集按最多100个代码分批，请求 `stage=final`，仅在返回终态就绪且标的完整时标记 `ready=True`。`day` 用于竞价采集结果的日期标记，不作为历史竞价查询参数。
 

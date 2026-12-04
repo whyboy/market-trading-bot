@@ -18,9 +18,9 @@ class OpeningAuctionService:
         self.rules = rules or OpeningAuctionStrategy()
         self.stop_event = stop_event
         self.evening_summary_time = time.fromisoformat(self.config.get('evening_summary_time', '23:00'))
-        self.open_auction_time = time.fromisoformat(self.config.get('open_auction_time', '09:25'))
-        self.open_auction_deadline = time.fromisoformat(self.config.get('open_auction_deadline', '09:30'))
-        if not self.open_auction_time < self.open_auction_deadline < self.evening_summary_time:
+        self.opening_auction_time = time.fromisoformat(self.config.get('opening_auction_time', '09:25'))
+        self.opening_auction_deadline = time.fromisoformat(self.config.get('opening_auction_deadline', '09:30'))
+        if not self.opening_auction_time < self.opening_auction_deadline < self.evening_summary_time:
             raise ValueError('复盘时间须晚于选股截止时间，选股截止时间须晚于开始时间')
 
     @property
@@ -32,11 +32,11 @@ class OpeningAuctionService:
         if not self.enabled:
             return
         self.repository.interrupt_running(self.now().isoformat())
-        for kind, due, grace in (('evening_summary', self.evening_summary_time, 300), ('open_auction', self.open_auction_time, 30)):
+        for kind, due, grace in (('evening_summary', self.evening_summary_time, 300), ('opening_auction', self.opening_auction_time, 30)):
             timer.add_job(self.run_stage, 'cron', hour=due.hour, minute=due.minute, second=due.second,
                           args=[kind], id=f'_opening_auction_{kind}', coalesce=True, max_instances=1, misfire_grace_time=grace)
         # 只对竞价终态 not_ready 做窗口内补取，不重试鉴权/规则/依赖失败。
-        timer.add_job(self.retry_open_auction, 'interval', seconds=20, id='_opening_auction_retry',
+        timer.add_job(self.retry_opening_auction, 'interval', seconds=20, id='_opening_auction_retry',
                       coalesce=True, max_instances=1, misfire_grace_time=10)
 
     def recover_today(self):
@@ -46,15 +46,15 @@ class OpeningAuctionService:
         current = self.now()
         if current.time() >= self.evening_summary_time:
             self.run_stage('evening_summary')
-        if current.time() >= self.open_auction_time:
-            self.run_stage('open_auction')
+        if current.time() >= self.opening_auction_time:
+            self.run_stage('opening_auction')
 
-    def retry_open_auction(self):
+    def retry_opening_auction(self):
         """仅重试当天因竞价数据未就绪而暂停的选股任务。"""
         current = self.now()
-        record = self.repository.get_run('open_auction', current.date().isoformat())
+        record = self.repository.get_run('opening_auction', current.date().isoformat())
         if record and record['status'] == 'data_not_ready':
-            self.run_stage('open_auction', retry=True)
+            self.run_stage('opening_auction', retry=True)
 
     def get_trading_day(self, day):
         """读取指定日期的交易日状态及上一交易日，优先复用日历缓存。"""
@@ -82,13 +82,13 @@ class OpeningAuctionService:
 
     def run_stage(self, kind, retry=False):
         """按交易日和时间窗口执行复盘或竞价选股，并保存阶段结果。"""
-        if kind not in ('evening_summary', 'open_auction'):
+        if kind not in ('evening_summary', 'opening_auction'):
             raise ValueError('未知的复盘阶段')
         if not self.enabled or (self.stop_event and self.stop_event.is_set()):
             return
         current = self.now()
         day = current.date()
-        due = self.evening_summary_time if kind == 'evening_summary' else self.open_auction_time
+        due = self.evening_summary_time if kind == 'evening_summary' else self.opening_auction_time
         if current.time() < due:
             return
         run_id = self.repository.start_run(kind, day.isoformat(), current.isoformat(), retry)
@@ -101,7 +101,7 @@ class OpeningAuctionService:
             if not context['is_trading_day']:
                 self._finish(run_id, 'skipped', '休市日，不重复使用上一交易日行情')
                 return
-            if kind == 'open_auction' and current.time() >= self.open_auction_deadline:
+            if kind == 'opening_auction' and current.time() >= self.opening_auction_deadline:
                 self._finish(run_id, 'missed', '已过竞价分析窗口，不补采开盘后的数据')
                 return
             if kind == 'evening_summary':
@@ -128,9 +128,9 @@ class OpeningAuctionService:
                 if not self.provider.is_configured():
                     self._finish(run_id, 'missing_configuration', '未配置同花顺 API Key', source=source_id)
                     return
-                payload = self.provider.collect_open_auction(day, symbols) if symbols else {
+                payload = self.provider.collect_opening_auction(day, symbols) if symbols else {
                     'trade_date': day.isoformat(), 'ready': True, 'batches': [], 'reason': '复盘观察范围为空'}
-                if self.now().date() != day or self.now().time() >= self.open_auction_deadline:
+                if self.now().date() != day or self.now().time() >= self.opening_auction_deadline:
                     self._finish(run_id, 'missed', '竞价采集完成时已超过分析窗口，不生成选股结果', payload, source=source_id)
                     return
                 if payload.get('ready') is not True:
@@ -152,11 +152,11 @@ class OpeningAuctionService:
         """返回策略配置、数据源状态及各阶段下次执行时间。"""
         jobs = {}
         if timer:
-            for kind in ('evening_summary', 'open_auction'):
+            for kind in ('evening_summary', 'opening_auction'):
                 job = timer.get_job(f'_opening_auction_{kind}')
                 next_time = getattr(job, 'next_run_time', None) if job else None
                 jobs[kind] = next_time.isoformat() if next_time else None
         return {'enabled': self.enabled, 'timezone': 'Asia/Shanghai', 'evening_summary_time': self.evening_summary_time.isoformat(),
-                'open_auction_time': self.open_auction_time.isoformat(), 'open_auction_deadline': self.open_auction_deadline.isoformat(),
+                'opening_auction_time': self.opening_auction_time.isoformat(), 'opening_auction_deadline': self.opening_auction_deadline.isoformat(),
                 'mcp_configured': self.provider.is_configured(), 'rules_version': self.rules.version,
                 'next_runs': jobs, 'server_time': self.now().isoformat()}

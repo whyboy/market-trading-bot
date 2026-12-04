@@ -83,7 +83,7 @@ class FuyaoMcpClient:
             return result
         return asyncio.run(self._with_session(collect))
 
-    def collect_open_auction(self, day, symbols):
+    def collect_opening_auction(self, day, symbols):
         """按百只分批采集竞价终态，仅在全部标的齐全时返回就绪。"""
         async def collect(call):
             batches = []

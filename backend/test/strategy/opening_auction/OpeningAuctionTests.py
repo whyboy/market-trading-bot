@@ -27,7 +27,7 @@ class OpeningAuctionTests(unittest.TestCase):
         self.provider = Mock(spec=FuyaoMcpClient)
         self.provider.is_configured.return_value = True
         self.provider.collect_evening_summary.return_value = {'trade_date': '2026-12-04', 'sources': {}}
-        self.provider.collect_open_auction.return_value = {'trade_date': '2026-12-07', 'ready': True, 'batches': []}
+        self.provider.collect_opening_auction.return_value = {'trade_date': '2026-12-07', 'ready': True, 'batches': []}
         self.settings = {'market': {}, 'storage': {'data_dir': 'data'}}
         self.service = OpeningAuctionService(self.root, self.settings, lambda: self.current,
                                            self.context, provider=self.provider)
@@ -73,87 +73,87 @@ class OpeningAuctionTests(unittest.TestCase):
         self.service.run_stage('evening_summary')
         source = self.service.repository.get_run('evening_summary', '2026-12-04')
         self.monday()
-        self.service.run_stage('open_auction')
-        record = self.service.repository.get_run('open_auction', '2026-12-07')
+        self.service.run_stage('opening_auction')
+        record = self.service.repository.get_run('opening_auction', '2026-12-07')
         self.assertEqual(record['status'], 'success')
         self.assertEqual(record['source_evening_summary_id'], source['id'])
-        self.provider.collect_open_auction.assert_called_once_with(date(2026, 12, 7), ['600519.SH'])
+        self.provider.collect_opening_auction.assert_called_once_with(date(2026, 12, 7), ['600519.SH'])
         self.assertEqual(rules.select_stocks.call_args.args[1]['summary'], '测试复盘')
-        self.service.run_stage('open_auction')
+        self.service.run_stage('opening_auction')
         rules.select_stocks.assert_called_once()
 
-    def test_unconfigured_evening_summary_blocks_open_auction(self):
+    def test_unconfigured_evening_summary_blocks_opening_auction(self):
         self.service.run_stage('evening_summary')
         self.monday()
-        self.service.run_stage('open_auction')
-        record = self.service.repository.get_run('open_auction', '2026-12-07')
+        self.service.run_stage('opening_auction')
+        record = self.service.repository.get_run('opening_auction', '2026-12-07')
         self.assertEqual(record['status'], 'blocked')
         self.assertIsNotNone(record['source_evening_summary_id'])
-        self.provider.collect_open_auction.assert_not_called()
+        self.provider.collect_opening_auction.assert_not_called()
 
     def test_missing_previous_day_never_uses_older_evening_summary(self):
         self.enable_rules()
         self.current = datetime(2026, 12, 3, 23, tzinfo=SHANGHAI)
         self.service.run_stage('evening_summary')
         self.monday()
-        self.service.run_stage('open_auction')
-        record = self.service.repository.get_run('open_auction', '2026-12-07')
+        self.service.run_stage('opening_auction')
+        record = self.service.repository.get_run('opening_auction', '2026-12-07')
         self.assertEqual(record['status'], 'blocked')
         self.assertIsNone(record['source_evening_summary_id'])
-        self.provider.collect_open_auction.assert_not_called()
+        self.provider.collect_opening_auction.assert_not_called()
 
     def test_nontrading_days_skip_both_stages(self):
         self.current = datetime(2026, 12, 5, 23, tzinfo=SHANGHAI)
         self.service.run_stage('evening_summary')
-        self.service.run_stage('open_auction')
+        self.service.run_stage('opening_auction')
         self.assertEqual({r['status'] for r in self.service.repository.list_runs()}, {'skipped'})
         self.provider.collect_evening_summary.assert_not_called()
-        self.provider.collect_open_auction.assert_not_called()
+        self.provider.collect_opening_auction.assert_not_called()
 
     def test_early_execution_does_not_claim_or_fetch(self):
         self.current = self.current.replace(hour=22)
         self.service.run_stage('evening_summary')
         self.current = self.current.replace(hour=9, minute=24)
-        self.service.run_stage('open_auction')
+        self.service.run_stage('opening_auction')
         self.assertEqual(self.service.repository.list_runs(), [])
 
-    def test_startup_after_open_marks_open_auction_missed(self):
+    def test_startup_after_open_marks_opening_auction_missed(self):
         self.enable_rules()
         self.service.run_stage('evening_summary')
         self.monday(30)
         self.service.recover_today()
-        record = self.service.repository.get_run('open_auction', '2026-12-07')
+        record = self.service.repository.get_run('opening_auction', '2026-12-07')
         self.assertEqual(record['status'], 'missed')
-        self.provider.collect_open_auction.assert_not_called()
+        self.provider.collect_opening_auction.assert_not_called()
         self.assertIsNone(self.service.repository.get_run('evening_summary', '2026-12-07'))
 
     def test_auction_not_ready_retries_only_within_window(self):
         rules = self.enable_rules()
         self.service.run_stage('evening_summary')
         self.monday()
-        self.provider.collect_open_auction.return_value = {'ready': False, 'batches': []}
-        self.service.run_stage('open_auction')
+        self.provider.collect_opening_auction.return_value = {'ready': False, 'batches': []}
+        self.service.run_stage('opening_auction')
         self.assertEqual(self.service.repository.list_runs()[0]['status'], 'data_not_ready')
         rules.select_stocks.assert_not_called()
-        self.provider.collect_open_auction.return_value = {'ready': True, 'batches': []}
+        self.provider.collect_opening_auction.return_value = {'ready': True, 'batches': []}
         self.current += timedelta(seconds=20)
-        self.service.retry_open_auction()
+        self.service.retry_opening_auction()
         record = self.service.repository.list_runs()[0]
         self.assertEqual(record['status'], 'success')
         self.assertEqual(record['attempts'], 2)
-        self.service.retry_open_auction()
-        self.assertEqual(self.provider.collect_open_auction.call_count, 2)
+        self.service.retry_opening_auction()
+        self.assertEqual(self.provider.collect_opening_auction.call_count, 2)
 
     def test_auction_wait_expires_without_post_open_fetch(self):
         self.enable_rules()
         self.service.run_stage('evening_summary')
         self.monday()
-        self.provider.collect_open_auction.return_value = {'ready': False}
-        self.service.run_stage('open_auction')
+        self.provider.collect_opening_auction.return_value = {'ready': False}
+        self.service.run_stage('opening_auction')
         self.monday(30)
-        self.service.retry_open_auction()
+        self.service.retry_opening_auction()
         self.assertEqual(self.service.repository.list_runs()[0]['status'], 'missed')
-        self.provider.collect_open_auction.assert_called_once()
+        self.provider.collect_opening_auction.assert_called_once()
 
     def test_fetch_finishing_after_deadline_cannot_select(self):
         rules = self.enable_rules()
@@ -162,16 +162,16 @@ class OpeningAuctionTests(unittest.TestCase):
         def fetch(*args):
             self.monday(30)
             return {'ready': True}
-        self.provider.collect_open_auction.side_effect = fetch
-        self.service.run_stage('open_auction')
+        self.provider.collect_opening_auction.side_effect = fetch
+        self.service.run_stage('opening_auction')
         self.assertEqual(self.service.repository.list_runs()[0]['status'], 'missed')
         rules.select_stocks.assert_not_called()
 
     def test_restart_keeps_completed_data_and_marks_interrupted(self):
         self.service.run_stage('evening_summary')
-        self.service.repository.start_run('open_auction', '2026-12-07', self.current.isoformat())
+        self.service.repository.start_run('opening_auction', '2026-12-07', self.current.isoformat())
         self.service.repository.interrupt_running(self.current.isoformat())
-        self.assertEqual(self.service.repository.get_run('open_auction', '2026-12-07')['status'], 'interrupted')
+        self.assertEqual(self.service.repository.get_run('opening_auction', '2026-12-07')['status'], 'interrupted')
         self.assertEqual(self.service.repository.get_run('evening_summary', '2026-12-04')['status'], 'awaiting_rules')
         self.assertIsNone(self.service.repository.start_run('evening_summary', '2026-12-04', self.current.isoformat()))
 
@@ -204,7 +204,7 @@ class OpeningAuctionTests(unittest.TestCase):
     def test_configurable_china_time_cron_and_disabled_mode(self):
         timer = BackgroundScheduler(timezone=SHANGHAI)
         self.service.register_jobs(timer)
-        for kind, hour, minute in [('evening_summary', 23, 0), ('open_auction', 9, 25)]:
+        for kind, hour, minute in [('evening_summary', 23, 0), ('opening_auction', 9, 25)]:
             job = timer.get_job('_opening_auction_' + kind)
             first = job.trigger.get_next_fire_time(None, self.current.replace(hour=0))
             self.assertEqual((first.hour, first.minute, first.utcoffset()), (hour, minute, timedelta(hours=8)))
@@ -222,13 +222,13 @@ class OpeningAuctionTests(unittest.TestCase):
                 return {'data': {'data_status': 'not_ready', 'auction_phase': 'final', 'item': []}}
             return await operation(call)
         with patch.object(client, '_with_session', side_effect=fake_session):
-            self.assertFalse(client.collect_open_auction(date(2026, 12, 7), ['600519.SH'])['ready'])
+            self.assertFalse(client.collect_opening_auction(date(2026, 12, 7), ['600519.SH'])['ready'])
         async def incomplete_session(operation):
             async def call(name, arguments):
                 return {'data': {'data_status': 'ready', 'auction_phase': 'final', 'item': [{'thscode': '000001.SZ'}]}}
             return await operation(call)
         with patch.object(client, '_with_session', side_effect=incomplete_session):
-            self.assertFalse(client.collect_open_auction(date(2026, 12, 7), ['600519.SH'])['ready'])
+            self.assertFalse(client.collect_opening_auction(date(2026, 12, 7), ['600519.SH'])['ready'])
 
     def test_pool_completeness_rejects_duplicates(self):
         with self.assertRaises(RuntimeError):
@@ -258,7 +258,7 @@ class OpeningAuctionTests(unittest.TestCase):
                 self.assertEqual(client.get('/api/opening-auction/runs?day=invalid').status_code, 422)
                 self.assertEqual(client.get('/api/opening-auction/runs?limit=101').status_code, 422)
                 self.assertEqual(client.get('/api/opening-auction/runs/invalid/2026-12-04').status_code, 404)
-                self.assertEqual(client.get('/api/opening-auction/runs/open_auction/2026-12-04').status_code, 404)
+                self.assertEqual(client.get('/api/opening-auction/runs/opening_auction/2026-12-04').status_code, 404)
                 self.assertEqual(client.post('/api/opening-auction/runs').status_code, 405)
             finally:
                 client.close()
@@ -266,17 +266,17 @@ class OpeningAuctionTests(unittest.TestCase):
     def test_daily_results_pair_monday_with_friday_evening_summary(self):
         repository = self.service.repository
         started = self.current.isoformat()
-        for kind, day in [('evening_summary', '2026-12-04'), ('evening_summary', '2026-12-07'), ('open_auction', '2026-12-07')]:
+        for kind, day in [('evening_summary', '2026-12-04'), ('evening_summary', '2026-12-07'), ('opening_auction', '2026-12-07')]:
             run_id = repository.start_run(kind, day, started)
             repository.finish_run(run_id=run_id, status='success', reason='',
                                   finished_at=started, result={'summary': day})
         calendar = lambda day: {'previous_trading_day': date(2026, 12, 4), 'is_trading_day': True}
         result = OpeningAuctionQueryService(self.root).get_day(date(2026, 12, 7), calendar)
         self.assertEqual(result['evening_summary']['trade_date'], '2026-12-04')
-        self.assertEqual(result['open_auction']['trade_date'], '2026-12-07')
+        self.assertEqual(result['opening_auction']['trade_date'], '2026-12-07')
         missing = OpeningAuctionQueryService(self.root).get_day(date(2026, 12, 8), lambda day: {
             'previous_trading_day': date(2026, 12, 7), 'is_trading_day': True})
-        self.assertIsNone(missing['open_auction'])
+        self.assertIsNone(missing['opening_auction'])
         self.assertEqual(missing['evening_summary_day'], '2026-12-07')
 
     def test_startup_recovery_is_enqueued_after_calendar_preparation(self):
