@@ -8,7 +8,7 @@ ETF 动量轮动程序，支持定时模拟调仓，以及独立的券商登录�
 
 ## 服务与部署
 
-**监控首页和打板研究页通过 `/api/*` 请求 Python，券商交易页通过 `/browser/*` 请求 Node.js。三个服务都使用 Docker；对外的8080入口由宿主机Nginx提供。**
+**监控首页和开盘集合竞价研究页通过 `/api/*` 请求 Python，券商交易页通过 `/browser/*` 请求 Node.js。三个服务都使用 Docker；对外的8080入口由宿主机Nginx提供。**
 
 | Docker 服务 | 职责 | 默认宿主机端口 |
 |---|---|---|
@@ -22,7 +22,7 @@ ETF 动量轮动程序，支持定时模拟调仓，以及独立的券商登录�
                               ├─ /api/* → Python 容器 :8091 → 监控与复盘
                               └─ /browser/* → Node.js 容器 :8092 → 券商
 
-Python 容器 :8091：运行模拟策略、行情监控和打板研究调度
+Python 容器 :8091：运行模拟策略、行情监控和开盘集合竞价研究调度
 ```
 
 ### 启动
@@ -53,15 +53,15 @@ Python 容器 :8091：运行模拟策略、行情监控和打板研究调度
 
 ## 策略研究文档
 
-- [打板研究框架](backend/dev/market_trading_bot/strategy/opening-auction-prompt.md)：每日北京时间23点复盘与下一交易日09:25竞价分析的框架、接入测试和数据口径。页面为 `/limit-up`；具体规则和自动交易未实现。
+- [开盘集合竞价研究框架](backend/dev/market_trading_bot/strategy/opening-auction-prompt.md)：每日北京时间23点复盘与下一交易日09:25竞价分析的框架、接入测试和数据口径。页面为 `/opening-auction`；具体规则和自动交易未实现。
 
-### 打板研究框架
+### 开盘集合竞价研究框架
 
-访问 `http://<服务器地址>:8080/limit-up` 查看计划和执行记录。任务使用北京时间：交易日23:00采集行情并调用复盘规则，下一交易日09:25根据前次复盘调用竞价分析与选股规则。当前规则接口返回“待定义”，不生成虚假结论。
+访问 `http://<服务器地址>:8080/opening-auction` 查看计划和执行记录。任务使用北京时间：交易日23:00采集行情并调用复盘规则，下一交易日09:25根据前次复盘调用竞价分析与选股规则。当前规则接口返回“待定义”，不生成虚假结论。
 
 在宿主机私密环境中配置 `HITHINK_FINANCE_API_KEY`，Compose会将它传入Python服务；不要把真实密钥提交到Git。未配置时任务记录“待配置数据源”，其他服务正常运行。配置后需重建/重新创建 `trading` 容器。
 
-调度配置在 `global.json` 的 `limit_up_review` 中；执行记录存于数据卷的 `limit_up_review/review.sqlite3`。竞价只在09:25至09:30窗口执行，周末节假日跳过，晨间只读取上一交易日的成功复盘。
+调度配置在 `global.json` 的 `opening_auction` 中；执行记录存于数据卷的 `opening_auction/review.sqlite3`。竞价只在09:25至09:30窗口执行，周末节假日跳过，晨间只读取上一交易日的成功复盘。
 
 ## 策略简介
 
@@ -98,7 +98,7 @@ market-trading-bot/
 │   │       │   ├── DailyAccountSettlementTask.py  # 按配置时间更新估值
 │   │       │   └── DailySummaryTask.py    # 按配置时间汇总并发送日报
 │   │       ├── strategy/                  # 策略实现
-│   │       │   ├── ETFRotationStrategy.py
+│   │       │   ├── ETFRotationStrategyImpl.py
 │   │       │   ├── OpeningAuctionStrategy.py # 晚间复盘与开盘集合竞价选股入口
 │   │       │   └── models.py          # StrategyData、RankedETF
 │   │       ├── repository/                # 数据库访问
@@ -118,7 +118,7 @@ market-trading-bot/
 │   │       └── app.py
 │   └── test/                              # 核心测试，不与源码包同名
 │       ├── TaskSchedulerTests.py
-│       ├── strategy/ETFRotationStrategyTests.py
+│       ├── strategy/ETFRotationStrategyImplTests.py
 │       ├── market/MarketSnapshotTests.py
 │       ├── repository/AccountRepositoryTests.py
 │       ├── trading/TradeExecutorTests.py
@@ -438,6 +438,6 @@ npm run build --prefix frontend
 
 ### 开盘集合竞价策略命名
 
-`strategy/OpeningAuctionStrategy.py` 中的 `OpeningAuctionStrategy` 提供晚间 `review()` 与次日竞价 `select()` 入口，由现有 `review/LimitUpReviewService.py` 负责调度和采集。具体规则尚未定义，默认仍返回待配置，不产生选股结果或自动交易。策略说明见 [开盘集合竞价策略](backend/dev/market_trading_bot/strategy/opening-auction-prompt.md)。
+`strategy/OpeningAuctionStrategy.py` 中的 `OpeningAuctionStrategy` 提供晚间 `review()` 与次日竞价 `select()` 入口，由现有 `opening_auction/OpeningAuctionService.py` 负责调度和采集。具体规则尚未定义，默认仍返回待配置，不产生选股结果或自动交易。策略说明见 [开盘集合竞价策略](backend/dev/market_trading_bot/strategy/opening-auction-prompt.md)。
 
-ETF 轮动保留为 `ETFRotationStrategy.py` / `ETFRotationStrategy`；公共数据结构集中于 `strategy/models.py`。现有研究配置 `global.json.limit_up_review`、页面 `/limit-up`、接口及历史存储路径保持兼容。集合竞价尚未接入模拟交易调仓，因此暂不新增会被交易调度器加载的 `opening_auction_strategy.json` 或账户实例，待明确交易规则后再接入 `opening_auction` / `opening_auction_pap`。
+ETF 轮动继续使用原有 `ETFRotationStrategyImpl.py` / `ETFRotationStrategyImpl`；公共数据结构集中于 `strategy/models.py`。集合竞价流程使用 `opening_auction/OpeningAuctionService.py`、`OpeningAuctionRepository.py`，页面为 `/opening-auction`，只读 API 前缀为 `/api/opening-auction`，配置为 `global.json.opening_auction`。旧配置键 `limit_up_review` 和旧页面/API 地址继续兼容；已有 `limit_up_review/review.sqlite3` 会继续读取，新安装使用 `opening_auction/review.sqlite3`。具体交易规则和模拟账户后续接入。

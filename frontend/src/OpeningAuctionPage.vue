@@ -33,7 +33,7 @@ async function refresh() {
   try {
     const query = day.value ? `?day=${encodeURIComponent(day.value)}` : ''
     const [nextStatus, nextRuns] = await Promise.all([
-      request<Status>('/api/limit-up/status', current.signal), request<Run[]>(`/api/limit-up/runs${query}`, current.signal),
+      request<Status>('/api/opening-auction/status', current.signal), request<Run[]>(`/api/opening-auction/runs${query}`, current.signal),
     ])
     if (stopped) return
     status.value = nextStatus; runs.value = nextRuns
@@ -49,7 +49,7 @@ async function open(run: Run) {
   const current = detailController, timeout = setTimeout(() => current.abort(), 15000)
   detailError.value = ''; detailLoading.value = true; selected.value = run
   try {
-    const detail = await request<Run>(`/api/limit-up/runs/${run.kind}/${run.trade_date}`, current.signal)
+    const detail = await request<Run>(`/api/opening-auction/runs/${run.kind}/${run.trade_date}`, current.signal)
     if (id === detailRequest && !stopped) selected.value = detail
   } catch { if (id === detailRequest && !stopped) detailError.value = '记录详情加载失败，请重新选择该记录。' }
   finally { clearTimeout(timeout); if (id === detailRequest) detailLoading.value = false }
@@ -62,7 +62,7 @@ onUnmounted(() => { stopped = true; clearInterval(timer); controller?.abort(); d
 
 <template>
   <main class="review-page">
-    <header class="review-header"><div><p class="review-eyebrow">DAILY MARKET RESEARCH</p><h1>打板研究</h1><p class="review-muted">从晚间复盘，到下一交易日的集合竞价。</p></div><nav><a href="/">行情监控</a><a href="/login">交易台</a></nav></header>
+    <header class="review-header"><div><p class="review-eyebrow">DAILY MARKET RESEARCH</p><h1>开盘集合竞价研究</h1><p class="review-muted">从晚间复盘，到下一交易日的集合竞价。</p></div><nav><a href="/">行情监控</a><a href="/login">交易台</a></nav></header>
     <div class="review-notice"><span class="review-dot"></span><div><strong>研究框架已建立，复盘与选股规则待定义</strong><p>规则接入前只记录数据和执行状态，不生成选股结论。所有时间均为北京时间。</p></div></div>
     <p v-if="error" class="review-error" role="alert">{{ error }}</p>
     <section class="review-schedules" aria-label="每日任务">

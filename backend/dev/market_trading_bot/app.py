@@ -8,8 +8,8 @@ from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from market_trading_bot.market.MarketProvider import SHANGHAI
-from market_trading_bot.review.LimitUpReviewService import LimitUpReviewService
-from market_trading_bot.review.ReviewRepository import ReviewRepository
+from market_trading_bot.opening_auction.OpeningAuctionRepository import OpeningAuctionRepository
+from market_trading_bot.opening_auction.OpeningAuctionService import OpeningAuctionService
 from market_trading_bot.service.AccountService import AccountService
 from market_trading_bot.service.BenchmarkService import BenchmarkService
 from market_trading_bot.service.DailyResultsService import DailyResultsService
@@ -52,33 +52,36 @@ def runtime(strategy_id: str | None = None, instance_id: str | None = None):
     return scheduler.get_status(strategy_id, instance_id)
 
 
-@app.get('/api/limit-up/status')
-def limit_up_status(response: Response):
+@app.get('/api/limit-up/status', include_in_schema=False)
+@app.get('/api/opening-auction/status')
+def opening_auction_status(response: Response):
     response.headers['Cache-Control'] = 'no-store'
     settings = load_settings()
     scheduler = getattr(app.state, 'scheduler', None)
-    service = getattr(scheduler, 'limit_up_review', None) or LimitUpReviewService(
+    service = getattr(scheduler, 'opening_auction', None) or OpeningAuctionService(
         ROOT / settings['storage']['data_dir'], settings)
     result = service.status(getattr(scheduler, 'timer', None))
     result['scheduler_running'] = bool(scheduler and scheduler.timer.running)
     return result
 
 
-@app.get('/api/limit-up/runs')
-def limit_up_runs(response: Response, day: date | None = None, limit: int = Query(30, ge=1, le=100)):
+@app.get('/api/limit-up/runs', include_in_schema=False)
+@app.get('/api/opening-auction/runs')
+def opening_auction_runs(response: Response, day: date | None = None, limit: int = Query(30, ge=1, le=100)):
     response.headers['Cache-Control'] = 'no-store'
     settings = load_settings()
-    rows = ReviewRepository(ROOT / settings['storage']['data_dir']).list(limit, day.isoformat() if day else None)
+    rows = OpeningAuctionRepository(ROOT / settings['storage']['data_dir']).list(limit, day.isoformat() if day else None)
     return [{key: value for key, value in row.items() if key != 'payload'} for row in rows]
 
 
-@app.get('/api/limit-up/runs/{kind}/{day}')
-def limit_up_run(kind: str, day: date, response: Response):
+@app.get('/api/limit-up/runs/{kind}/{day}', include_in_schema=False)
+@app.get('/api/opening-auction/runs/{kind}/{day}')
+def opening_auction_run(kind: str, day: date, response: Response):
     response.headers['Cache-Control'] = 'no-store'
     if kind not in ('review', 'selection'):
         raise HTTPException(404, '未知任务阶段')
     settings = load_settings()
-    row = ReviewRepository(ROOT / settings['storage']['data_dir']).get(kind, day.isoformat())
+    row = OpeningAuctionRepository(ROOT / settings['storage']['data_dir']).get(kind, day.isoformat())
     if row is None:
         raise HTTPException(404, '执行记录不存在')
     return row
@@ -188,8 +191,10 @@ if (DIST / 'assets').exists():
 
 
 @app.get('/')
-@app.get('/limit-up')
-@app.get('/limit-up/')
+@app.get('/limit-up', include_in_schema=False)
+@app.get('/limit-up/', include_in_schema=False)
+@app.get('/opening-auction')
+@app.get('/opening-auction/')
 def index():
     if not (DIST / 'index.html').exists():
         raise HTTPException(503, '请在项目根目录构建前端：npm ci --prefix frontend && npm run build --prefix frontend')

@@ -8,16 +8,16 @@ from datetime import date, datetime, timedelta
 from fastapi.testclient import TestClient
 from market_trading_bot import app as app_module
 from market_trading_bot.market.MarketProvider import SHANGHAI
-from market_trading_bot.review.FuyaoMcpClient import FuyaoMcpClient
-from market_trading_bot.review.LimitUpReviewService import LimitUpReviewService
-from market_trading_bot.review.ReviewRepository import ReviewRepository
+from market_trading_bot.opening_auction.FuyaoMcpClient import FuyaoMcpClient
+from market_trading_bot.opening_auction.OpeningAuctionRepository import OpeningAuctionRepository
+from market_trading_bot.opening_auction.OpeningAuctionService import OpeningAuctionService
 from market_trading_bot.strategy.OpeningAuctionStrategy import OpeningAuctionStrategy
 from market_trading_bot.TaskScheduler import TaskScheduler
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 
-class LimitUpReviewTests(unittest.TestCase):
+class OpeningAuctionTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
@@ -28,7 +28,7 @@ class LimitUpReviewTests(unittest.TestCase):
         self.provider.collect_review.return_value = {'trade_date': '2026-12-04', 'sources': {}}
         self.provider.collect_auction.return_value = {'trade_date': '2026-12-07', 'ready': True, 'batches': []}
         self.settings = {'market': {}, 'storage': {'data_dir': 'data'}}
-        self.service = LimitUpReviewService(self.root, self.settings, lambda: self.current,
+        self.service = OpeningAuctionService(self.root, self.settings, lambda: self.current,
                                            self.context, provider=self.provider)
 
     def context(self):
@@ -38,6 +38,19 @@ class LimitUpReviewTests(unittest.TestCase):
 
     def monday(self, minute=25):
         self.current = datetime(2026, 12, 7, 9, minute, tzinfo=SHANGHAI)
+
+    def test_legacy_configuration_and_history_remain_readable(self):
+        service = OpeningAuctionService(self.root, {'limit_up_review': {'enabled': False}})
+        self.assertFalse(service.enabled)
+        legacy = self.root / 'limit_up_review' / 'review.sqlite3'
+        legacy.parent.mkdir()
+        repository = OpeningAuctionRepository(self.root)
+        self.assertEqual(repository.database, self.root / 'opening_auction' / 'review.sqlite3')
+        repository.database = legacy
+        repository.claim('review', '2026-12-04', self.current.isoformat(), False)
+        restored = OpeningAuctionRepository(self.root)
+        self.assertEqual(restored.database, legacy)
+        self.assertIsNotNone(restored.get('review', '2026-12-04'))
 
     def enable_rules(self):
         rules = Mock(spec=OpeningAuctionStrategy)
@@ -204,10 +217,10 @@ class LimitUpReviewTests(unittest.TestCase):
         timer = BackgroundScheduler(timezone=SHANGHAI)
         self.service.register(timer)
         for kind, hour, minute in [('review', 23, 0), ('selection', 9, 25)]:
-            job = timer.get_job('_limit_up_' + kind)
+            job = timer.get_job('_opening_auction_' + kind)
             first = job.trigger.get_next_fire_time(None, self.current.replace(hour=0))
             self.assertEqual((first.hour, first.minute, first.utcoffset()), (hour, minute, timedelta(hours=8)))
-        disabled = LimitUpReviewService(self.root, {'limit_up_review': {'enabled': False}})
+        disabled = OpeningAuctionService(self.root, {'opening_auction': {'enabled': False}})
         empty = BackgroundScheduler(timezone=SHANGHAI)
         disabled.register(empty)
         disabled.run('review')
@@ -240,24 +253,25 @@ class LimitUpReviewTests(unittest.TestCase):
         with patch.object(app_module, 'ROOT', self.root), patch.object(app_module, 'load_settings', return_value=settings):
             client = TestClient(app_module.app)
             try:
+                self.assertEqual(client.get('/api/opening-auction/runs').json(), [])
                 self.assertEqual(client.get('/api/limit-up/runs').json(), [])
                 self.assertFalse((self.root / 'data').exists())
-                status = client.get('/api/limit-up/status').json()
+                status = client.get('/api/opening-auction/status').json()
                 self.assertEqual(status['timezone'], 'Asia/Shanghai')
                 self.assertFalse((self.root / 'data').exists())
-                repository = ReviewRepository(self.root / 'data')
+                repository = OpeningAuctionRepository(self.root / 'data')
                 run_id = repository.claim('review', '2026-12-04', self.current.isoformat())
                 repository.finish(run_id, 'awaiting_rules', '等待规则', self.current.isoformat(), {'sources': {}})
-                rows = client.get('/api/limit-up/runs?day=2026-12-04').json()
+                rows = client.get('/api/opening-auction/runs?day=2026-12-04').json()
                 self.assertEqual(len(rows), 1)
                 self.assertNotIn('payload', rows[0])
-                detail = client.get('/api/limit-up/runs/review/2026-12-04').json()
+                detail = client.get('/api/opening-auction/runs/review/2026-12-04').json()
                 self.assertEqual(detail['payload'], {'sources': {}})
-                self.assertEqual(client.get('/api/limit-up/runs?day=invalid').status_code, 422)
-                self.assertEqual(client.get('/api/limit-up/runs?limit=101').status_code, 422)
-                self.assertEqual(client.get('/api/limit-up/runs/invalid/2026-12-04').status_code, 404)
-                self.assertEqual(client.get('/api/limit-up/runs/selection/2026-12-04').status_code, 404)
-                self.assertEqual(client.post('/api/limit-up/runs').status_code, 405)
+                self.assertEqual(client.get('/api/opening-auction/runs?day=invalid').status_code, 422)
+                self.assertEqual(client.get('/api/opening-auction/runs?limit=101').status_code, 422)
+                self.assertEqual(client.get('/api/opening-auction/runs/invalid/2026-12-04').status_code, 404)
+                self.assertEqual(client.get('/api/opening-auction/runs/selection/2026-12-04').status_code, 404)
+                self.assertEqual(client.post('/api/opening-auction/runs').status_code, 405)
             finally:
                 client.close()
 
@@ -274,7 +288,7 @@ class LimitUpReviewTests(unittest.TestCase):
         config.mkdir(parents=True)
         shutil.copytree(root / 'market_trading_bot/config', config, dirs_exist_ok=True)
         scheduler = TaskScheduler(self.root)
-        with patch('market_trading_bot.TaskScheduler.LimitUpReviewService', return_value=review), \
+        with patch('market_trading_bot.TaskScheduler.OpeningAuctionService', return_value=review), \
                 patch.object(scheduler.timer, 'start'), \
                 patch.object(scheduler.timer, 'add_job', side_effect=add_job), \
                 patch.object(scheduler, 'prepare_calendar_context', side_effect=lambda: events.append('calendar')):

@@ -1,13 +1,13 @@
 """复盘任务的持久化状态、幂等与前后阶段关联。"""
 import json
 import sqlite3
-
 from contextlib import closing
 
 
-class ReviewRepository:
+class OpeningAuctionRepository:
     def __init__(self, directory):
-        self.database = directory / 'limit_up_review' / 'review.sqlite3'
+        legacy = directory / 'limit_up_review' / 'review.sqlite3'
+        self.database = legacy if legacy.exists() else directory / 'opening_auction' / 'review.sqlite3'
 
     def _connect(self):
         self.database.parent.mkdir(parents=True, exist_ok=True)

@@ -2,7 +2,6 @@
 import asyncio
 import json
 import os
-
 from datetime import datetime, time, timedelta
 from market_trading_bot.market.MarketProvider import SHANGHAI
 

@@ -2,16 +2,16 @@
 import re
 from datetime import datetime, time
 from market_trading_bot.market.MarketProvider import MarketProvider, SHANGHAI
-from market_trading_bot.review.FuyaoMcpClient import FuyaoMcpClient
-from market_trading_bot.review.ReviewRepository import ReviewRepository
+from market_trading_bot.opening_auction.FuyaoMcpClient import FuyaoMcpClient
+from market_trading_bot.opening_auction.OpeningAuctionRepository import OpeningAuctionRepository
 from market_trading_bot.strategy.OpeningAuctionStrategy import OpeningAuctionStrategy
 
 
-class LimitUpReviewService:
+class OpeningAuctionService:
     def __init__(self, directory, settings, now=None, calendar_context=None, provider=None, rules=None, stop_event=None):
-        self.repository = ReviewRepository(directory)
+        self.repository = OpeningAuctionRepository(directory)
         self.settings = settings
-        self.config = settings.get('limit_up_review', {})
+        self.config = settings.get('opening_auction', settings.get('limit_up_review', {}))
         self.now = now or (lambda: datetime.now(SHANGHAI))
         self.calendar_context = calendar_context or (lambda: None)
         self.provider = provider or FuyaoMcpClient()
@@ -33,9 +33,9 @@ class LimitUpReviewService:
         self.repository.interrupt_running(self.now().isoformat())
         for kind, due, grace in (('review', self.review_time, 300), ('selection', self.selection_time, 30)):
             timer.add_job(self.run, 'cron', hour=due.hour, minute=due.minute, second=due.second,
-                          args=[kind], id=f'_limit_up_{kind}', coalesce=True, max_instances=1, misfire_grace_time=grace)
+                          args=[kind], id=f'_opening_auction_{kind}', coalesce=True, max_instances=1, misfire_grace_time=grace)
         # 只对竞价终态 not_ready 做窗口内补取，不重试鉴权/规则/依赖失败。
-        timer.add_job(self.retry_selection, 'interval', seconds=20, id='_limit_up_auction_retry',
+        timer.add_job(self.retry_selection, 'interval', seconds=20, id='_opening_auction_auction_retry',
                       coalesce=True, max_instances=1, misfire_grace_time=10)
 
     def recover(self):
@@ -144,7 +144,7 @@ class LimitUpReviewService:
         jobs = {}
         if timer:
             for kind in ('review', 'selection'):
-                job = timer.get_job(f'_limit_up_{kind}')
+                job = timer.get_job(f'_opening_auction_{kind}')
                 next_time = getattr(job, 'next_run_time', None) if job else None
                 jobs[kind] = next_time.isoformat() if next_time else None
         return {'enabled': self.enabled, 'timezone': 'Asia/Shanghai', 'review_time': self.review_time.isoformat(),

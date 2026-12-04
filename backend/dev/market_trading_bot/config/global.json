@@ -23,7 +23,7 @@
   "runtime": {
     "trade_timeout_seconds": 300
   },
-  "limit_up_review": {
+  "opening_auction": {
     "enabled": true,
     "review_time": "23:00",
     "selection_time": "09:25",

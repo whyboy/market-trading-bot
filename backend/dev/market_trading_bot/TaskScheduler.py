@@ -9,10 +9,10 @@ from market_trading_bot.log.LoggingConfig import configure_logging
 from market_trading_bot.log.StrategyLogger import strategy_logging
 from market_trading_bot.market.MarketProvider import MarketProvider, SHANGHAI
 from market_trading_bot.notification.PushNotifier import PushNotifier
-from market_trading_bot.review.LimitUpReviewService import LimitUpReviewService
+from market_trading_bot.opening_auction.OpeningAuctionService import OpeningAuctionService
 from market_trading_bot.service.AccountService import AccountService
 from market_trading_bot.service.BenchmarkService import BenchmarkService
-from market_trading_bot.strategy.ETFRotationStrategy import ETFRotationStrategy
+from market_trading_bot.strategy.ETFRotationStrategyImpl import ETFRotationStrategyImpl
 from market_trading_bot.task.CandleRefreshTask import CandleRefreshTask
 from market_trading_bot.task.DailyAccountSettlementTask import DailyAccountSettlementTask
 from market_trading_bot.task.DailySummaryTask import DailySummaryTask
@@ -32,7 +32,7 @@ class TaskScheduler:
         self.configs = {}
         self.calendar_error = None
         self.calendar_lock = threading.RLock()
-        self.limit_up_review = None
+        self.opening_auction = None
         self.summary_task = None
         self.valuation_task = None
         self.valuation_day = None
@@ -125,14 +125,14 @@ class TaskScheduler:
                                'cron', hour=14, minute='30-31',
                                second='0,20,40', next_run_time=self.now(), id='_etf_orderbooks',
                                coalesce=True, max_instances=1, misfire_grace_time=30)
-            self.limit_up_review = LimitUpReviewService(
+            self.opening_auction = OpeningAuctionService(
                 directory.parent, self.settings, self.now, lambda: self.calendar_context, stop_event=self.stop_event)
-            self.limit_up_review.register(self.timer)
+            self.opening_auction.register(self.timer)
             self.timer.start()
             # 启动时先准备当天日历；晚于收盘估值时间启动时补做估值和日报。
             self.prepare_calendar_context()
-            if self.limit_up_review.enabled:
-                self.timer.add_job(self.limit_up_review.recover, id='_limit_up_startup', misfire_grace_time=30)
+            if self.opening_auction.enabled:
+                self.timer.add_job(self.opening_auction.recover, id='_opening_auction_startup', misfire_grace_time=30)
             if (self.now().time() >= valuation_time or
                     any(self.now().time() >= time.fromisoformat(value) for value in report_times)):
                 self.timer.add_job(self._recover_daily_tasks, args=[self.now().date()], id='_startup_daily_tasks')
@@ -224,7 +224,7 @@ class TaskScheduler:
             raise ValueError('当前仅支持ETF轮动模拟账户')
         data_dir = self.root / self.settings['storage']['data_dir']
         return TradingTask(
-            strategy=ETFRotationStrategy(config['parameters']),
+            strategy=ETFRotationStrategyImpl(config['parameters']),
             market=MarketProvider(self.settings['market']),
             executor=TradeExecutor(instance['execution'], config['instruments']),
             account_store=AccountService(data_dir, instance['id'], strategy_id),
