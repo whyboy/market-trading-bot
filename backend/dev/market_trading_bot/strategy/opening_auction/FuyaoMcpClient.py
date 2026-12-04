@@ -14,6 +14,53 @@ class FuyaoMcpClient:
         """检查环境变量中是否已配置同花顺 API Key。"""
         return bool(os.environ.get('HITHINK_FINANCE_API_KEY', '').strip())
 
+    def collect_evening_summary(self, day):
+        """采集指定交易日的涨停、跌停、炸板全量分页及连板天梯。"""
+        async def collect(call):
+            date_ms = int(datetime.combine(day, time(), SHANGHAI).timestamp() * 1000)
+            result = {'trade_date': day.isoformat(), 'sources': {}, 'scope': '同花顺原始股票池口径'}
+            for pool in ('limit_up_pool', 'limit_down_pool', 'limit_break_pool'):
+                name = 'get_a_share_special_data_' + pool
+                first = await call(name, {'date_ms': date_ms, 'page': 1, 'size': 200})
+                pages = [first]
+                count = first['data']['pagination']['pages']
+                if not isinstance(count, int) or count < 0 or count > 50:
+                    raise RuntimeError('股票池页数超出预期')
+                for page in range(2, count + 1):
+                    pages.append(await call(name, {'date_ms': date_ms, 'page': page, 'size': 200}))
+                rows = self._validate_pool(pages)
+                result['sources'][pool] = {'pages': pages, 'count': len(rows)}
+            result['sources']['ladder'] = await call('get_a_share_special_data_limit_up_ladder', {})
+            return result
+        return asyncio.run(self._with_session(collect))
+
+    def collect_opening_auction(self, day, symbols):
+        """按百只分批采集竞价终态，仅在全部标的齐全时返回就绪。"""
+        async def collect(call):
+            batches = []
+            for offset in range(0, len(symbols), 100):
+                requested = symbols[offset:offset + 100]
+                response = await call('get_a_share_auction_snapshot', {'thscodes': ','.join(requested), 'stage': 'final'})
+                data = response['data']
+                # timestamp 是响应组装时间，不作为竞价最终数据日期的充分证明。
+                ready = data.get('data_status') == 'ready' and data.get('auction_phase') == 'final'
+                rows = data.get('item', [])
+                if not ready or len(rows) != len(requested) or {row.get('thscode') for row in rows} != set(requested):
+                    return {'trade_date': day.isoformat(), 'ready': False, 'batches': batches + [response]}
+                batches.append(response)
+            return {'trade_date': day.isoformat(), 'ready': True, 'batches': batches}
+        return asyncio.run(self._with_session(collect))
+
+    def collect_daily_prices(self, symbol, start_day, end_day):
+        """采集入选标的不复权日线，用于 T 至 T+3 开收盘价格跟踪。"""
+        async def collect(call):
+            start = int(datetime.combine(start_day, time(), SHANGHAI).timestamp() * 1000)
+            end = int(datetime.combine(end_day + timedelta(days=1), time(), SHANGHAI).timestamp() * 1000) - 1
+            response = await call('get_a_share_prices_historical', {
+                'thscode': symbol, 'interval': '1d', 'start': start, 'end': end, 'adjust': 'none'})
+            return response['data']['item']
+        return asyncio.run(self._with_session(collect))
+
     async def _with_session(self, operation):
         """建立限时 MCP 会话，校验工具响应后执行采集操作。"""
         # 延迟导入：未启用复盘时不要求加载 MCP 依赖。
@@ -62,50 +109,3 @@ class FuyaoMcpClient:
         if len(rows) != total or len(set(codes)) != total:
             raise RuntimeError('股票池分页不完整或代码重复')
         return rows
-
-    def collect_evening_summary(self, day):
-        """采集指定交易日的涨停、跌停、炸板全量分页及连板天梯。"""
-        async def collect(call):
-            date_ms = int(datetime.combine(day, time(), SHANGHAI).timestamp() * 1000)
-            result = {'trade_date': day.isoformat(), 'sources': {}, 'scope': '同花顺原始股票池口径'}
-            for pool in ('limit_up_pool', 'limit_down_pool', 'limit_break_pool'):
-                name = 'get_a_share_special_data_' + pool
-                first = await call(name, {'date_ms': date_ms, 'page': 1, 'size': 200})
-                pages = [first]
-                count = first['data']['pagination']['pages']
-                if not isinstance(count, int) or count < 0 or count > 50:
-                    raise RuntimeError('股票池页数超出预期')
-                for page in range(2, count + 1):
-                    pages.append(await call(name, {'date_ms': date_ms, 'page': page, 'size': 200}))
-                rows = self._validate_pool(pages)
-                result['sources'][pool] = {'pages': pages, 'count': len(rows)}
-            result['sources']['ladder'] = await call('get_a_share_special_data_limit_up_ladder', {})
-            return result
-        return asyncio.run(self._with_session(collect))
-
-    def collect_opening_auction(self, day, symbols):
-        """按百只分批采集竞价终态，仅在全部标的齐全时返回就绪。"""
-        async def collect(call):
-            batches = []
-            for offset in range(0, len(symbols), 100):
-                requested = symbols[offset:offset + 100]
-                response = await call('get_a_share_auction_snapshot', {'thscodes': ','.join(requested), 'stage': 'final'})
-                data = response['data']
-                # timestamp 是响应组装时间，不作为竞价最终数据日期的充分证明。
-                ready = data.get('data_status') == 'ready' and data.get('auction_phase') == 'final'
-                rows = data.get('item', [])
-                if not ready or len(rows) != len(requested) or {row.get('thscode') for row in rows} != set(requested):
-                    return {'trade_date': day.isoformat(), 'ready': False, 'batches': batches + [response]}
-                batches.append(response)
-            return {'trade_date': day.isoformat(), 'ready': True, 'batches': batches}
-        return asyncio.run(self._with_session(collect))
-
-    def collect_daily_prices(self, symbol, start_day, end_day):
-        """采集入选标的不复权日线，用于 T 至 T+3 开收盘价格跟踪。"""
-        async def collect(call):
-            start = int(datetime.combine(start_day, time(), SHANGHAI).timestamp() * 1000)
-            end = int(datetime.combine(end_day + timedelta(days=1), time(), SHANGHAI).timestamp() * 1000) - 1
-            response = await call('get_a_share_prices_historical', {
-                'thscode': symbol, 'interval': '1d', 'start': start, 'end': end, 'adjust': 'none'})
-            return response['data']['item']
-        return asyncio.run(self._with_session(collect))
