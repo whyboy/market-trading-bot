@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 
-type Run = { id: number; status: string; reason: string; result: Record<string, unknown> | null; payload?: Record<string, unknown> | null }
+type Run = { id: number; status: string; reason: string; result: Record<string, unknown> | null; payload?: Record<string, unknown> | null; analysis_markdown?: string | null }
 type Daily = { day: string; evening_summary_day: string; is_trading_day: boolean; opening_auction: Run | null; evening_summary: Run | null }
 const beijingDay = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
 const today = ref(beijingDay()), day = ref(today.value), daily = ref<Daily | null>(null)
@@ -67,6 +67,7 @@ onUnmounted(() => { requestId++; clearInterval(timer); controller?.abort() })
           <p v-if="card.run?.reason" class="auction-muted">{{ card.run.reason }}</p>
           <template v-if="card.run?.result"><p v-if="card.run.result.summary" class="auction-summary">{{ card.run.result.summary }}</p><details><summary>查看完整结果</summary><pre>{{ pretty(card.run.result) }}</pre></details></template>
           <p v-else class="auction-muted">{{ card.run ? '暂无分析结果，具体复盘与选股规则待补充。' : card.key === 'opening_auction' ? '当天暂无竞价结果，任务执行后将在这里显示。' : '前一交易日暂无复盘记录。' }}</p>
+          <details v-if="card.run?.analysis_markdown"><summary>查看分析文档</summary><pre>{{ card.run.analysis_markdown }}</pre></details>
           <details v-if="card.run?.payload"><summary>查看已采集数据</summary><pre>{{ pretty(card.run.payload) }}</pre></details>
         </div>
         <p v-else class="auction-muted">{{ loading ? '正在读取结果…' : '请刷新重试。' }}</p>

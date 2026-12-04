@@ -99,3 +99,13 @@ class FuyaoMcpClient:
                 batches.append(response)
             return {'trade_date': day.isoformat(), 'ready': True, 'batches': batches}
         return asyncio.run(self._with_session(collect))
+
+    def collect_daily_prices(self, symbol, start_day, end_day):
+        """采集入选标的不复权日线，用于 T 至 T+3 开收盘价格跟踪。"""
+        async def collect(call):
+            start = int(datetime.combine(start_day, time(), SHANGHAI).timestamp() * 1000)
+            end = int(datetime.combine(end_day + timedelta(days=1), time(), SHANGHAI).timestamp() * 1000) - 1
+            response = await call('get_a_share_prices_historical', {
+                'thscode': symbol, 'interval': '1d', 'start': start, 'end': end, 'adjust': 'none'})
+            return response['data']['item']
+        return asyncio.run(self._with_session(collect))

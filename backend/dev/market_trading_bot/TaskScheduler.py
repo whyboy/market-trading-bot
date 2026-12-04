@@ -11,8 +11,8 @@ from market_trading_bot.market.MarketProvider import MarketProvider, SHANGHAI
 from market_trading_bot.notification.PushNotifier import PushNotifier
 from market_trading_bot.service.AccountService import AccountService
 from market_trading_bot.service.BenchmarkService import BenchmarkService
+from market_trading_bot.service.OpeningAuctionService import OpeningAuctionService
 from market_trading_bot.strategy.etf_rotation.ETFRotationStrategy import ETFRotationStrategy
-from market_trading_bot.strategy.opening_auction.OpeningAuctionService import OpeningAuctionService
 from market_trading_bot.task.CandleRefreshTask import CandleRefreshTask
 from market_trading_bot.task.DailyAccountSettlementTask import DailyAccountSettlementTask
 from market_trading_bot.task.DailySummaryTask import DailySummaryTask

@@ -12,8 +12,7 @@ from market_trading_bot.service.AccountService import AccountService
 from market_trading_bot.service.BenchmarkService import BenchmarkService
 from market_trading_bot.service.DailyResultsService import DailyResultsService
 from market_trading_bot.service.ETFPremiumService import ETFPremiumService
-from market_trading_bot.service.OpeningAuctionQueryService import OpeningAuctionQueryService
-from market_trading_bot.strategy.opening_auction.OpeningAuctionService import OpeningAuctionService
+from market_trading_bot.service.OpeningAuctionService import OpeningAuctionService
 from market_trading_bot.TaskScheduler import TaskScheduler
 from pathlib import Path
 
@@ -70,7 +69,7 @@ def opening_auction_runs(response: Response, day: date | None = None, limit: int
     """返回执行记录摘要，按交易日筛选并限制数量。"""
     response.headers['Cache-Control'] = 'no-store'
     settings = load_settings()
-    return OpeningAuctionQueryService(ROOT / settings['storage']['data_dir']).list_runs(day=day, limit=limit)
+    return OpeningAuctionService(ROOT / settings['storage']['data_dir'], settings).list_runs(day=day, limit=limit)
 
 
 @app.get('/api/opening-auction/runs/{kind}/{day}')
@@ -79,7 +78,7 @@ def opening_auction_run(kind: str, day: date, response: Response):
     response.headers['Cache-Control'] = 'no-store'
     settings = load_settings()
     try:
-        return OpeningAuctionQueryService(ROOT / settings['storage']['data_dir']).get_run(kind, day)
+        return OpeningAuctionService(ROOT / settings['storage']['data_dir'], settings).get_run(kind, day)
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
 
@@ -93,7 +92,7 @@ def opening_auction_day(response: Response, day: date):
     scheduler = getattr(app.state, 'scheduler', None)
     service = getattr(scheduler, 'opening_auction', None) or OpeningAuctionService(directory, settings)
     try:
-        return OpeningAuctionQueryService(directory).get_day(day, service.get_trading_day)
+        return service.get_day(day)
     except RuntimeError as exc:
         raise HTTPException(503, '交易日历暂不可用，请稍后重试') from exc
 

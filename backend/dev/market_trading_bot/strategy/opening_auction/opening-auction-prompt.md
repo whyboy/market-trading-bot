@@ -57,6 +57,7 @@ PY
 |---|---|
 | `collect_evening_summary(day)` | `get_a_share_special_data_limit_up_pool`、`get_a_share_special_data_limit_down_pool`、`get_a_share_special_data_limit_break_pool`、`get_a_share_special_data_limit_up_ladder` |
 | `collect_opening_auction(day, symbols)` | `get_a_share_auction_snapshot` |
+| `collect_daily_prices(symbol, start_day, end_day)` | `get_a_share_prices_historical`，读取不复权日线 |
 
 晚间采集校验股票池分页总数及代码唯一性；竞价采集按最多100个代码分批，请求 `stage=final`，仅在返回终态就绪且标的完整时标记 `ready=True`。`day` 用于竞价采集结果的日期标记，不作为历史竞价查询参数。
 
@@ -65,3 +66,5 @@ PY
 ## 开盘集合竞价策略
 
 待补充。复盘规则、选股条件、排序、买卖时点及风控规则后续讨论；当前 `OpeningAuctionStrategy.evening_summary()` 和 `select_stocks()` 仍返回 `None`。
+
+原始采集资料与分析正文按计划买入日 T 保存为 Markdown，具体目录和两个数据库表的职责见 [README 资料归档说明](../../../../../README.md#资料归档与价格跟踪)。具体分析 Prompt 仍待补充。

@@ -91,7 +91,6 @@ market-trading-bot/
 │   │       │   │   └── StrategyData.py      # StrategyData、RankedETF
 │   │       │   └── opening_auction/
 │   │       │       ├── OpeningAuctionStrategy.py
-│   │       │       ├── OpeningAuctionService.py
 │   │       │       ├── FuyaoMcpClient.py
 │   │       │       └── opening-auction-prompt.md
 │   │       ├── repository/                # 数据库访问
@@ -101,7 +100,7 @@ market-trading-bot/
 │   │       ├── service/                  # 账户与每日结果服务
 │   │       │   ├── AccountService.py
 │   │       │   ├── DailyResultsService.py
-│   │       │   └── OpeningAuctionQueryService.py
+│   │       │   └── OpeningAuctionService.py
 │   │       ├── log/StrategyLogger.py      # 日志处理代码
 │   │       ├── market/                    # 行情适配及数据
 │   │       │   ├── MarketData.py            # MarketData、DailyClose
@@ -446,3 +445,23 @@ npm run build --prefix frontend
 访问 `/opening-auction` 按日期查看结果：顶部日期栏支持左右滑动，默认当天；同时展示当天09:25竞价结果与上一交易日23:00复盘结果，也可用日期选择器查看更早日期。数据源密钥通过环境变量 `HITHINK_FINANCE_API_KEY` 配置，调度时间位于 `config/global.json` 的 `opening_auction` 配置项。
 
 集合竞价阶段标识统一为 `evening_summary`（晚间复盘）和 `opening_auction`（早晨竞价）；时间配置为 `evening_summary_time`、`opening_auction_time`、`opening_auction_deadline`，默认分别为23:00、09:25、09:30。记录详情路径为 `/api/opening-auction/runs/{kind}/{day}`，其中 `kind` 使用上述阶段标识，数据库文件为 `opening_auction/opening_auction.sqlite3`。
+
+
+### 资料归档与价格跟踪
+
+晚间资料按下一计划买入交易日 T 归档；例如周五复盘放入周一目录，正文保留实际数据日期和采集时间。
+
+```text
+data/opening_auction/
+├── opening_auction.sqlite3
+└── 2026-12-07/
+    ├── 2026-12-07_raw_data.md
+    ├── 2026-12-07_evening_summary_data.md
+    └── 2026-12-07_opening_auction_data.md
+```
+
+`raw_data.md` 分节保存晚间和早晨的 MCP 原始 JSON，重试更新对应章节，不覆盖另一阶段。两个分析文件保存分析正文及结构化结果，规则未配置时不创建空报告。
+
+`service/OpeningAuctionService.py` 统一负责执行和查询；`repository/OpeningAuctionRepository.py` 统一负责数据库及 Markdown 读写。SQLite 的 `execution_records` 表保存执行状态、数据日期、归档日期、文件路径、前序关联和结构化观察/选股名单，不重复保存原始数据与分析正文；`stock_performance` 按入选日期、证券代码、T 至 T+3 交易日偏移保存开盘价和收盘价。
+
+每个入选标的预建 T 至 T+3 四条跟踪记录，缺失价格保持为空；每日15:15通过 MCP 不复权日线补齐已完成交易日价格，晚启动时补做。停牌或缺数据不会填成零，也不会超出 T+3。当前没有真实 AI 分析规则和自动买卖，尚不会产生实际选股跟踪记录。

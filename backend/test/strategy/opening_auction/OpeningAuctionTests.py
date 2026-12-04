@@ -9,9 +9,8 @@ from fastapi.testclient import TestClient
 from market_trading_bot import app as app_module
 from market_trading_bot.market.MarketProvider import SHANGHAI
 from market_trading_bot.repository.OpeningAuctionRepository import OpeningAuctionRepository
-from market_trading_bot.service.OpeningAuctionQueryService import OpeningAuctionQueryService
+from market_trading_bot.service.OpeningAuctionService import OpeningAuctionService
 from market_trading_bot.strategy.opening_auction.FuyaoMcpClient import FuyaoMcpClient
-from market_trading_bot.strategy.opening_auction.OpeningAuctionService import OpeningAuctionService
 from market_trading_bot.strategy.opening_auction.OpeningAuctionStrategy import OpeningAuctionStrategy
 from market_trading_bot.TaskScheduler import TaskScheduler
 from pathlib import Path
@@ -35,7 +34,11 @@ class OpeningAuctionTests(unittest.TestCase):
     def context(self):
         day = self.current.date()
         previous = date(2026, 12, 4) if day == date(2026, 12, 7) else day - timedelta(days=1)
-        return {'day': day, 'previous_trading_day': previous, 'is_trading_day': day.weekday() < 5}
+        next_day = day + timedelta(days=1)
+        while next_day.weekday() >= 5:
+            next_day += timedelta(days=1)
+        return {'day': day, 'previous_trading_day': previous, 'next_trading_day': next_day,
+                'is_trading_day': day.weekday() < 5}
 
     def monday(self, minute=25):
         self.current = datetime(2026, 12, 7, 9, minute, tzinfo=SHANGHAI)
@@ -270,13 +273,59 @@ class OpeningAuctionTests(unittest.TestCase):
             repository.finish_run(run_id=run_id, status='success', reason='',
                                   finished_at=started, result={'summary': day})
         calendar = lambda day: {'previous_trading_day': date(2026, 12, 4), 'is_trading_day': True}
-        result = OpeningAuctionQueryService(self.root).get_day(date(2026, 12, 7), calendar)
+        result = OpeningAuctionService(self.root, self.settings, calendar_context=lambda: {
+            'day': date(2026, 12, 7), **calendar(date(2026, 12, 7))}).get_day(date(2026, 12, 7))
         self.assertEqual(result['evening_summary']['trade_date'], '2026-12-04')
         self.assertEqual(result['opening_auction']['trade_date'], '2026-12-07')
-        missing = OpeningAuctionQueryService(self.root).get_day(date(2026, 12, 8), lambda day: {
-            'previous_trading_day': date(2026, 12, 7), 'is_trading_day': True})
+        missing = OpeningAuctionService(self.root, self.settings, calendar_context=lambda: {
+            'day': date(2026, 12, 8), 'previous_trading_day': date(2026, 12, 7),
+            'is_trading_day': True}).get_day(date(2026, 12, 8))
         self.assertIsNone(missing['opening_auction'])
         self.assertEqual(missing['evening_summary_day'], '2026-12-07')
+
+    def test_analysis_error_keeps_raw_markdown_without_analysis_report(self):
+        rules = self.enable_rules()
+        rules.evening_summary.side_effect = RuntimeError('analysis unavailable')
+        self.service.run_stage('evening_summary')
+        row = self.service.repository.get_run('evening_summary', '2026-12-04')
+        self.assertEqual(row['status'], 'failed')
+        self.assertEqual(row['archive_day'], '2026-12-07')
+        self.assertIsNotNone(row['payload'])
+        self.assertIsNone(row['analysis_path'])
+        self.assertTrue((self.root / 'opening_auction/2026-12-07/2026-12-07_raw_data.md').exists())
+
+    def test_price_adapter_requests_unadjusted_daily_history(self):
+        async def session(operation):
+            async def call(name, arguments):
+                self.assertEqual(name, 'get_a_share_prices_historical')
+                self.assertEqual(arguments['thscode'], '600519.SH')
+                self.assertEqual(arguments['interval'], '1d')
+                self.assertEqual(arguments['adjust'], 'none')
+                self.assertLess(arguments['start'], arguments['end'])
+                return {'data': {'item': []}}
+            return await operation(call)
+        client = FuyaoMcpClient()
+        with patch.object(client, '_with_session', session):
+            self.assertEqual(client.collect_daily_prices('600519.SH', date(2026, 12, 4), date(2026, 12, 9)), [])
+
+    def test_performance_uses_trading_days_and_stops_at_t_plus_three(self):
+        self.current = datetime(2026, 12, 14, 16, tzinfo=SHANGHAI)
+        repository = self.service.repository
+        run_id = repository.start_run('opening_auction', '2026-12-04', self.current.isoformat())
+        repository.finish_run(run_id=run_id, status='success', reason='', finished_at=self.current.isoformat(),
+                              result={'summary': '候选', 'selected_stocks': ['600519.SH']})
+        days = [date(2026, 12, value) for value in (4, 7, 8, 9, 10, 11, 14)]
+        self.provider.collect_daily_prices.return_value = [
+            {'date_ms': int(datetime(2026, 12, value, tzinfo=SHANGHAI).timestamp() * 1000),
+             'open_price': 100 + value, 'close_price': 101 + value} for value in (4, 7, 9)]
+        with patch('market_trading_bot.service.OpeningAuctionService.MarketProvider') as market:
+            market.return_value.trading_calendar.return_value = days
+            self.service.refresh_performance()
+        self.provider.collect_daily_prices.assert_called_once_with('600519.SH', days[0], days[3])
+        records = repository.list_performance()
+        self.assertEqual([row['trade_date'] for row in records], ['2026-12-04', '2026-12-07', '2026-12-08', '2026-12-09'])
+        self.assertIsNone(records[2]['close_price'])
+        self.assertEqual(records[3]['close_price'], 110)
 
     def test_startup_recovery_is_enqueued_after_calendar_preparation(self):
         events = []
