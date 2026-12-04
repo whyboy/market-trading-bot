@@ -50,6 +50,10 @@ Python 容器 :8091：独立运行模拟策略，当前交易页面不调用它
 
 查询运行状态与日志：`docker compose --profile gateway ps`、`docker compose --profile gateway logs --tail=100`。网关接口、会话限制与本地运行详见 [交易网关文档](trading-gateway/README.md)。
 
+## 策略研究文档
+
+- [同花顺 MCP 打板复盘方案](docs/strategies/limit-up-review.md)：每日北京时间23点复盘的设计、已完成接入测试、数据口径和实施计划。当前仅完成接入测试，尚未实现自动复盘或交易。
+
 ## 策略简介
 
 每日任务按北京时间依次执行：
