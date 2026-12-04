@@ -85,8 +85,9 @@ market-trading-bot/
 │   │       │   ├── DailyAccountSettlementTask.py  # 按配置时间更新估值
 │   │       │   └── DailySummaryTask.py    # 按配置时间汇总并发送日报
 │   │       ├── strategy/                  # 策略实现
-│   │       │   ├── ETFRotationStrategyImpl.py
-│   │       │   └── StrategyData.py          # StrategyData、RankedETF
+│   │       │   └── etf_rotation/
+│   │       │       ├── ETFRotationStrategy.py
+│   │       │       └── StrategyData.py      # StrategyData、RankedETF
 │   │       ├── repository/                # 数据库访问
 │   │       │   ├── AccountRepository.py
 │   │       │   └── DailyResultsRepository.py
@@ -104,7 +105,7 @@ market-trading-bot/
 │   │       └── app.py
 │   └── test/                              # 核心测试，不与源码包同名
 │       ├── TaskSchedulerTests.py
-│       ├── strategy/ETFRotationStrategyImplTests.py
+│       ├── strategy/etf_rotation/ETFRotationStrategyTests.py
 │       ├── market/MarketSnapshotTests.py
 │       ├── repository/AccountRepositoryTests.py
 │       ├── trading/TradeExecutorTests.py
