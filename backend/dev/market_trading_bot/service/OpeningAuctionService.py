@@ -61,32 +61,6 @@ class OpeningAuctionService:
         if record and record['status'] == 'data_not_ready':
             self.run_stage('opening_auction', retry=True)
 
-    def get_trading_day(self, day):
-        """读取指定日期的交易日状态及上一交易日，优先复用日历缓存。"""
-        cached = self.calendar_context()
-        if cached and cached.get('day') == day:
-            return cached
-        days = sorted(set(MarketProvider(self.settings['market']).trading_calendar()))
-        if not days or not days[0] < day <= days[-1]:
-            raise RuntimeError('交易日历未覆盖当前日期及上一交易日')
-        return {'day': day, 'is_trading_day': day in days,
-                'previous_trading_day': max(item for item in days if item < day),
-                'next_trading_day': next((item for item in days if item > day), None)}
-
-    def _finish(self, record_id, status, reason='', payload=None, result=None, source=None):
-        """记录阶段结束时间并保存结果及前序复盘关联。"""
-        self.repository.update_daily_record(
-            record_id=record_id, status=status, reason=reason, finished_at=self.now().isoformat(),
-            payload=payload, result=result, source_evening_summary_id=source)
-
-    @staticmethod
-    def _validate_symbols(value):
-        """校验证券代码格式和数量，并按原顺序去重。"""
-        if not isinstance(value, list) or len(value) > 1000 or any(
-                not isinstance(item, str) or not re.fullmatch(r'\d{6}\.(SH|SZ|BJ)', item) for item in value):
-            raise ValueError('复盘观察范围无效')
-        return list(dict.fromkeys(value))
-
     def run_stage(self, kind, retry=False):
         """按交易日和时间窗口执行复盘或竞价选股，并保存阶段结果。"""
         if kind not in ('evening_summary', 'opening_auction'):
@@ -167,6 +141,50 @@ class OpeningAuctionService:
             # 不保存第三方异常原文：HTTP异常/响应中可能带鉴权或账户信息。
             self._finish(record_id, 'failed', '日历、数据采集或规则执行失败；未产生有效结果', payload, source=source_id)
 
+    def refresh_performance(self):
+        """收盘后补齐入选标的 T 至 T+3 日线，休市和缺失价格保持为空。"""
+        rows = self.repository.list_performance()
+        if not self.enabled or not rows or not self.provider.is_configured():
+            return
+        current = self.now()
+        if current.time() < time(15, 15):
+            return
+        days = sorted(set(MarketProvider(self.settings['market']).trading_calendar()))
+        groups = {(row['selection_date'], row['symbol']) for row in rows
+                  if row['open_price'] is None or row['close_price'] is None}
+        for selection_day, symbol in groups:
+            if self.stop_event and self.stop_event.is_set():
+                return
+            day = date.fromisoformat(selection_day)
+            horizon = [value for value in days if value >= day][:4]
+            if not horizon or horizon[0] != day:
+                continue
+            completed = [value for value in horizon if value <= current.date()]
+            if not completed:
+                continue
+            bars = self.provider.collect_daily_prices(symbol, day, completed[-1])
+            prices = {datetime.fromtimestamp(bar['date_ms'] / 1000, SHANGHAI).date(): bar for bar in bars}
+            for offset, trade_day in enumerate(horizon):
+                bar = prices.get(trade_day, {}) if trade_day in completed else {}
+                values = {}
+                for field in ('open_price', 'close_price'):
+                    value = bar.get(field)
+                    values[field] = value if isinstance(value, (int, float)) and math.isfinite(value) and value > 0 else None
+                self.repository.save_prices(selection_date=selection_day, symbol=symbol, day_offset=offset,
+                                            trade_date=trade_day.isoformat(), **values)
+
+    def get_trading_day(self, day):
+        """读取指定日期的交易日状态及上一交易日，优先复用日历缓存。"""
+        cached = self.calendar_context()
+        if cached and cached.get('day') == day:
+            return cached
+        days = sorted(set(MarketProvider(self.settings['market']).trading_calendar()))
+        if not days or not days[0] < day <= days[-1]:
+            raise RuntimeError('交易日历未覆盖当前日期及上一交易日')
+        return {'day': day, 'is_trading_day': day in days,
+                'previous_trading_day': max(item for item in days if item < day),
+                'next_trading_day': next((item for item in days if item > day), None)}
+
     def status(self, timer=None):
         """返回策略配置、数据源状态及各阶段下次执行时间。"""
         jobs = {}
@@ -206,34 +224,16 @@ class OpeningAuctionService:
                 'evening_summary': evening_summary,
                 'stock_performance': self.repository.list_performance(selection_date=day.isoformat())}
 
-    def refresh_performance(self):
-        """收盘后补齐入选标的 T 至 T+3 日线，休市和缺失价格保持为空。"""
-        rows = self.repository.list_performance()
-        if not self.enabled or not rows or not self.provider.is_configured():
-            return
-        current = self.now()
-        if current.time() < time(15, 15):
-            return
-        days = sorted(set(MarketProvider(self.settings['market']).trading_calendar()))
-        groups = {(row['selection_date'], row['symbol']) for row in rows
-                  if row['open_price'] is None or row['close_price'] is None}
-        for selection_day, symbol in groups:
-            if self.stop_event and self.stop_event.is_set():
-                return
-            day = date.fromisoformat(selection_day)
-            horizon = [value for value in days if value >= day][:4]
-            if not horizon or horizon[0] != day:
-                continue
-            completed = [value for value in horizon if value <= current.date()]
-            if not completed:
-                continue
-            bars = self.provider.collect_daily_prices(symbol, day, completed[-1])
-            prices = {datetime.fromtimestamp(bar['date_ms'] / 1000, SHANGHAI).date(): bar for bar in bars}
-            for offset, trade_day in enumerate(horizon):
-                bar = prices.get(trade_day, {}) if trade_day in completed else {}
-                values = {}
-                for field in ('open_price', 'close_price'):
-                    value = bar.get(field)
-                    values[field] = value if isinstance(value, (int, float)) and math.isfinite(value) and value > 0 else None
-                self.repository.save_prices(selection_date=selection_day, symbol=symbol, day_offset=offset,
-                                            trade_date=trade_day.isoformat(), **values)
+    def _finish(self, record_id, status, reason='', payload=None, result=None, source=None):
+        """记录阶段结束时间并保存结果及前序复盘关联。"""
+        self.repository.update_daily_record(
+            record_id=record_id, status=status, reason=reason, finished_at=self.now().isoformat(),
+            payload=payload, result=result, source_evening_summary_id=source)
+
+    @staticmethod
+    def _validate_symbols(value):
+        """校验证券代码格式和数量，并按原顺序去重。"""
+        if not isinstance(value, list) or len(value) > 1000 or any(
+                not isinstance(item, str) or not re.fullmatch(r'\d{6}\.(SH|SZ|BJ)', item) for item in value):
+            raise ValueError('复盘观察范围无效')
+        return list(dict.fromkeys(value))
