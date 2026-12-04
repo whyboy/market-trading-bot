@@ -6,10 +6,10 @@ class OpeningAuctionStrategy:
 
     version = 'unconfigured'
 
-    def review(self, trade_date, market_data):
+    def evening_summary(self, trade_date, market_data):
         """根据晚间行情生成复盘摘要和观察名单，规则未配置时返回 None。"""
         return None
 
-    def select(self, trade_date, previous_review, auction_data):
+    def select_stocks(self, trade_date, previous_evening_summary, auction_data):
         """结合上一交易日复盘和竞价数据生成选股结果，规则未配置时返回 None。"""
         return None

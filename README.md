@@ -444,3 +444,5 @@ npm run build --prefix frontend
 当前已完成数据采集、两阶段调度和执行记录查询，具体复盘与选股规则后续补充；规则未配置时显示待定义，暂不产出选股结论或自动交易。早晨选股依赖上一交易日的成功复盘结果。
 
 访问 `/opening-auction` 按日期查看结果：顶部日期栏支持左右滑动，默认当天；同时展示当天09:25竞价结果与上一交易日23:00复盘结果，也可用日期选择器查看更早日期。数据源密钥通过环境变量 `HITHINK_FINANCE_API_KEY` 配置，调度时间位于 `config/global.json` 的 `opening_auction` 配置项。
+
+集合竞价阶段标识统一为 `evening_summary`（晚间复盘）和 `open_auction`（早晨竞价）；时间配置为 `evening_summary_time`、`open_auction_time`、`open_auction_deadline`，默认分别为23:00、09:25、09:30。记录详情路径为 `/api/opening-auction/runs/{kind}/{day}`，其中 `kind` 使用上述阶段标识，数据库文件为 `opening_auction/opening_auction.sqlite3`。

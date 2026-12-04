@@ -6,7 +6,7 @@ from contextlib import closing
 
 class OpeningAuctionRepository:
     def __init__(self, directory):
-        self.database = directory / 'opening_auction' / 'review.sqlite3'
+        self.database = directory / 'opening_auction' / 'opening_auction.sqlite3'
 
     def _connect(self):
         """连接数据库并确保执行记录表存在。"""
@@ -16,7 +16,7 @@ class OpeningAuctionRepository:
         connection.execute('''CREATE TABLE IF NOT EXISTS runs (
             id INTEGER PRIMARY KEY, kind TEXT NOT NULL, trade_date TEXT NOT NULL,
             status TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', started_at TEXT NOT NULL,
-            finished_at TEXT, source_review_id INTEGER, payload TEXT, result TEXT,
+            finished_at TEXT, source_evening_summary_id INTEGER, payload TEXT, result TEXT,
             attempts INTEGER NOT NULL DEFAULT 1, UNIQUE(kind, trade_date))''')
         return connection
 
@@ -44,13 +44,13 @@ class OpeningAuctionRepository:
             return connection.execute("INSERT INTO runs(kind,trade_date,status,started_at) VALUES (?,?,'running',?)",
                                       (kind, day, started_at)).lastrowid
 
-    def finish_run(self, run_id, status, reason, finished_at, payload=None, result=None, source_review_id=None):
+    def finish_run(self, run_id, status, reason, finished_at, payload=None, result=None, source_evening_summary_id=None):
         """保存仍在执行的任务结果，并关联前序复盘记录。"""
         with closing(self._connect()) as connection, connection:
-            connection.execute('''UPDATE runs SET status=?, reason=?, finished_at=?, payload=?, result=?, source_review_id=?
+            connection.execute('''UPDATE runs SET status=?, reason=?, finished_at=?, payload=?, result=?, source_evening_summary_id=?
                 WHERE id=? AND status='running' ''',
                                (status, reason, finished_at, json.dumps(payload, ensure_ascii=False) if payload is not None else None,
-                                json.dumps(result, ensure_ascii=False) if result is not None else None, source_review_id, run_id))
+                                json.dumps(result, ensure_ascii=False) if result is not None else None, source_evening_summary_id, run_id))
 
     def interrupt_running(self, finished_at):
         """将上次进程遗留的运行中记录标记为中断。"""

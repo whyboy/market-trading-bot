@@ -25,9 +25,9 @@
   },
   "opening_auction": {
     "enabled": true,
-    "review_time": "23:00",
-    "selection_time": "09:25",
-    "selection_deadline": "09:30"
+    "evening_summary_time": "23:00",
+    "open_auction_time": "09:25",
+    "open_auction_deadline": "09:30"
   },
   "schedule": {
     "calendar_time": "07:50",

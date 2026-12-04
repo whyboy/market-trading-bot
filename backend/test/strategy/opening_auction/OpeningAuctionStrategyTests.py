@@ -8,5 +8,5 @@ class OpeningAuctionStrategyTests(unittest.TestCase):
     def test_unconfigured_rules_do_not_generate_results(self):
         strategy = OpeningAuctionStrategy()
         self.assertEqual(strategy.version, 'unconfigured')
-        self.assertIsNone(strategy.review(date(2026, 12, 4), {}))
-        self.assertIsNone(strategy.select(date(2026, 12, 7), {}, {}))
+        self.assertIsNone(strategy.evening_summary(date(2026, 12, 4), {}))
+        self.assertIsNone(strategy.select_stocks(date(2026, 12, 7), {}, {}))

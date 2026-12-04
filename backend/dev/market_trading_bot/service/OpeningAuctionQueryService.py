@@ -15,7 +15,7 @@ class OpeningAuctionQueryService:
 
     def get_run(self, kind, day):
         """校验阶段并读取详情；阶段无效或记录缺失时抛出 LookupError。"""
-        if kind not in ('review', 'selection'):
+        if kind not in ('evening_summary', 'open_auction'):
             raise LookupError('未知任务阶段')
         row = self.repository.get_run(kind, day.isoformat())
         if row is None:
@@ -26,7 +26,7 @@ class OpeningAuctionQueryService:
         """配对所选日期的竞价记录与上一交易日复盘，避免跨日错配。"""
         context = trading_day(day)
         previous = context['previous_trading_day'].isoformat()
-        selection = self.repository.get_run('selection', day.isoformat())
-        review = self.repository.get_run('review', previous)
-        return {'day': day.isoformat(), 'review_day': previous,
-                'is_trading_day': context['is_trading_day'], 'selection': selection, 'review': review}
+        open_auction = self.repository.get_run('open_auction', day.isoformat())
+        evening_summary = self.repository.get_run('evening_summary', previous)
+        return {'day': day.isoformat(), 'evening_summary_day': previous,
+                'is_trading_day': context['is_trading_day'], 'open_auction': open_auction, 'evening_summary': evening_summary}
