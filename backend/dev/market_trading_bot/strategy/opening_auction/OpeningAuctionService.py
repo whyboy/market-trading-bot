@@ -27,36 +27,36 @@ class OpeningAuctionService:
     def enabled(self):
         return self.config.get('enabled', True)
 
-    def register(self, timer):
+    def register_jobs(self, timer):
         """注册复盘、竞价选股和数据补取任务，并标记上次中断记录。"""
         if not self.enabled:
             return
         self.repository.interrupt_running(self.now().isoformat())
         for kind, due, grace in (('evening_summary', self.evening_summary_time, 300), ('open_auction', self.open_auction_time, 30)):
-            timer.add_job(self.run, 'cron', hour=due.hour, minute=due.minute, second=due.second,
+            timer.add_job(self.run_stage, 'cron', hour=due.hour, minute=due.minute, second=due.second,
                           args=[kind], id=f'_opening_auction_{kind}', coalesce=True, max_instances=1, misfire_grace_time=grace)
         # 只对竞价终态 not_ready 做窗口内补取，不重试鉴权/规则/依赖失败。
         timer.add_job(self.retry_open_auction, 'interval', seconds=20, id='_opening_auction_retry',
                       coalesce=True, max_instances=1, misfire_grace_time=10)
 
-    def recover(self):
+    def recover_today(self):
         """重启只补当天尚有意义的阶段，绝不在开盘后补采竞价。"""
         if not self.enabled:
             return
         current = self.now()
         if current.time() >= self.evening_summary_time:
-            self.run('evening_summary')
+            self.run_stage('evening_summary')
         if current.time() >= self.open_auction_time:
-            self.run('open_auction')
+            self.run_stage('open_auction')
 
     def retry_open_auction(self):
         """仅重试当天因竞价数据未就绪而暂停的选股任务。"""
         current = self.now()
         record = self.repository.get_run('open_auction', current.date().isoformat())
         if record and record['status'] == 'data_not_ready':
-            self.run('open_auction', retry=True)
+            self.run_stage('open_auction', retry=True)
 
-    def trading_day(self, day):
+    def get_trading_day(self, day):
         """读取指定日期的交易日状态及上一交易日，优先复用日历缓存。"""
         cached = self.calendar_context()
         if cached and cached.get('day') == day:
@@ -80,7 +80,7 @@ class OpeningAuctionService:
             raise ValueError('复盘观察范围无效')
         return list(dict.fromkeys(value))
 
-    def run(self, kind, retry=False):
+    def run_stage(self, kind, retry=False):
         """按交易日和时间窗口执行复盘或竞价选股，并保存阶段结果。"""
         if kind not in ('evening_summary', 'open_auction'):
             raise ValueError('未知的复盘阶段')
@@ -97,7 +97,7 @@ class OpeningAuctionService:
         source_id = None
         payload = None
         try:
-            context = self.trading_day(day)
+            context = self.get_trading_day(day)
             if not context['is_trading_day']:
                 self._finish(run_id, 'skipped', '休市日，不重复使用上一交易日行情')
                 return

@@ -127,12 +127,12 @@ class TaskScheduler:
                                coalesce=True, max_instances=1, misfire_grace_time=30)
             self.opening_auction = OpeningAuctionService(
                 directory.parent, self.settings, self.now, lambda: self.calendar_context, stop_event=self.stop_event)
-            self.opening_auction.register(self.timer)
+            self.opening_auction.register_jobs(self.timer)
             self.timer.start()
             # 启动时先准备当天日历；晚于收盘估值时间启动时补做估值和日报。
             self.prepare_calendar_context()
             if self.opening_auction.enabled:
-                self.timer.add_job(self.opening_auction.recover, id='_opening_auction_startup', misfire_grace_time=30)
+                self.timer.add_job(self.opening_auction.recover_today, id='_opening_auction_startup', misfire_grace_time=30)
             if (self.now().time() >= valuation_time or
                     any(self.now().time() >= time.fromisoformat(value) for value in report_times)):
                 self.timer.add_job(self._recover_daily_tasks, args=[self.now().date()], id='_startup_daily_tasks')

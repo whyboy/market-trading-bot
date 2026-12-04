@@ -93,7 +93,7 @@ def opening_auction_day(response: Response, day: date):
     scheduler = getattr(app.state, 'scheduler', None)
     service = getattr(scheduler, 'opening_auction', None) or OpeningAuctionService(directory, settings)
     try:
-        return OpeningAuctionQueryService(directory).get_day(day, service.trading_day)
+        return OpeningAuctionQueryService(directory).get_day(day, service.get_trading_day)
     except RuntimeError as exc:
         raise HTTPException(503, '交易日历暂不可用，请稍后重试') from exc
 
