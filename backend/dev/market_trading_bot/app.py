@@ -4,10 +4,12 @@ import re
 from asyncio import to_thread
 from contextlib import asynccontextmanager
 from datetime import date, datetime
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from market_trading_bot.market.MarketProvider import SHANGHAI
+from market_trading_bot.review.LimitUpReviewService import LimitUpReviewService
+from market_trading_bot.review.ReviewRepository import ReviewRepository
 from market_trading_bot.service.AccountService import AccountService
 from market_trading_bot.service.BenchmarkService import BenchmarkService
 from market_trading_bot.service.DailyResultsService import DailyResultsService
@@ -48,6 +50,38 @@ def runtime(strategy_id: str | None = None, instance_id: str | None = None):
         raise HTTPException(404, '账户不属于所选策略')
     scheduler = getattr(app.state, 'scheduler', None) or TaskScheduler(ROOT)
     return scheduler.get_status(strategy_id, instance_id)
+
+
+@app.get('/api/limit-up/status')
+def limit_up_status(response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    settings = load_settings()
+    scheduler = getattr(app.state, 'scheduler', None)
+    service = getattr(scheduler, 'limit_up_review', None) or LimitUpReviewService(
+        ROOT / settings['storage']['data_dir'], settings)
+    result = service.status(getattr(scheduler, 'timer', None))
+    result['scheduler_running'] = bool(scheduler and scheduler.timer.running)
+    return result
+
+
+@app.get('/api/limit-up/runs')
+def limit_up_runs(response: Response, day: date | None = None, limit: int = Query(30, ge=1, le=100)):
+    response.headers['Cache-Control'] = 'no-store'
+    settings = load_settings()
+    rows = ReviewRepository(ROOT / settings['storage']['data_dir']).list(limit, day.isoformat() if day else None)
+    return [{key: value for key, value in row.items() if key != 'payload'} for row in rows]
+
+
+@app.get('/api/limit-up/runs/{kind}/{day}')
+def limit_up_run(kind: str, day: date, response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    if kind not in ('review', 'selection'):
+        raise HTTPException(404, '未知任务阶段')
+    settings = load_settings()
+    row = ReviewRepository(ROOT / settings['storage']['data_dir']).get(kind, day.isoformat())
+    if row is None:
+        raise HTTPException(404, '执行记录不存在')
+    return row
 
 
 @app.get('/api/strategies')
@@ -154,6 +188,8 @@ if (DIST / 'assets').exists():
 
 
 @app.get('/')
+@app.get('/limit-up')
+@app.get('/limit-up/')
 def index():
     if not (DIST / 'index.html').exists():
         raise HTTPException(503, '请在项目根目录构建前端：npm ci --prefix frontend && npm run build --prefix frontend')

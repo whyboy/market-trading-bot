@@ -1,0 +1,261 @@
+"""验证两阶段任务的时间窗口、交易日依赖、幂等与占位规则。"""
+import tempfile
+import threading
+import unittest
+
+from apscheduler.schedulers.background import BackgroundScheduler
+from datetime import date, datetime, timedelta
+from fastapi.testclient import TestClient
+from market_trading_bot import app as app_module
+from market_trading_bot.market.MarketProvider import SHANGHAI
+from market_trading_bot.review.FuyaoMcpClient import FuyaoMcpClient
+from market_trading_bot.review.LimitUpReviewRules import LimitUpReviewRules
+from market_trading_bot.review.LimitUpReviewService import LimitUpReviewService
+from market_trading_bot.review.ReviewRepository import ReviewRepository
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+
+class LimitUpReviewTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.current = datetime(2026, 12, 4, 23, tzinfo=SHANGHAI)
+        self.provider = Mock(spec=FuyaoMcpClient)
+        self.provider.configured.return_value = True
+        self.provider.collect_review.return_value = {'trade_date': '2026-12-04', 'sources': {}}
+        self.provider.collect_auction.return_value = {'trade_date': '2026-12-07', 'ready': True, 'batches': []}
+        self.settings = {'market': {}, 'storage': {'data_dir': 'data'}}
+        self.service = LimitUpReviewService(self.root, self.settings, lambda: self.current,
+                                           self.context, provider=self.provider)
+
+    def context(self):
+        day = self.current.date()
+        previous = date(2026, 12, 4) if day == date(2026, 12, 7) else day - timedelta(days=1)
+        return {'day': day, 'previous_trading_day': previous, 'is_trading_day': day.weekday() < 5}
+
+    def monday(self, minute=25):
+        self.current = datetime(2026, 12, 7, 9, minute, tzinfo=SHANGHAI)
+
+    def enable_rules(self):
+        rules = Mock(spec=LimitUpReviewRules)
+        rules.version = 'test-v1'
+        rules.review.return_value = {'summary': '测试复盘', 'watch_symbols': ['600519.SH']}
+        rules.select.return_value = {'summary': '测试选股', 'selections': []}
+        self.service.rules = rules
+        return rules
+
+    def test_read_only_views_do_not_create_database(self):
+        self.assertIsNone(self.service.repository.get('review', '2026-12-04'))
+        self.assertEqual(self.service.repository.list(), [])
+        self.assertFalse(self.service.repository.database.exists())
+
+    def test_default_review_preserves_data_without_faking_analysis(self):
+        self.service.run('review')
+        record = self.service.repository.get('review', '2026-12-04')
+        self.assertEqual(record['status'], 'awaiting_rules')
+        self.assertIsNone(record['result'])
+        self.assertEqual(record['payload']['trade_date'], '2026-12-04')
+        self.service.run('review')
+        self.provider.collect_review.assert_called_once()
+
+    def test_missing_key_is_visible_without_network(self):
+        self.provider.configured.return_value = False
+        self.service.run('review')
+        self.assertEqual(self.service.repository.list()[0]['status'], 'missing_configuration')
+        self.provider.collect_review.assert_not_called()
+
+    def test_friday_review_is_monday_dependency(self):
+        rules = self.enable_rules()
+        self.service.run('review')
+        source = self.service.repository.get('review', '2026-12-04')
+        self.monday()
+        self.service.run('selection')
+        record = self.service.repository.get('selection', '2026-12-07')
+        self.assertEqual(record['status'], 'success')
+        self.assertEqual(record['source_review_id'], source['id'])
+        self.provider.collect_auction.assert_called_once_with(date(2026, 12, 7), ['600519.SH'])
+        self.assertEqual(rules.select.call_args.args[1]['summary'], '测试复盘')
+        self.service.run('selection')
+        rules.select.assert_called_once()
+
+    def test_unconfigured_review_blocks_selection(self):
+        self.service.run('review')
+        self.monday()
+        self.service.run('selection')
+        record = self.service.repository.get('selection', '2026-12-07')
+        self.assertEqual(record['status'], 'blocked')
+        self.assertIsNotNone(record['source_review_id'])
+        self.provider.collect_auction.assert_not_called()
+
+    def test_missing_previous_day_never_uses_older_review(self):
+        self.enable_rules()
+        self.current = datetime(2026, 12, 3, 23, tzinfo=SHANGHAI)
+        self.service.run('review')
+        self.monday()
+        self.service.run('selection')
+        record = self.service.repository.get('selection', '2026-12-07')
+        self.assertEqual(record['status'], 'blocked')
+        self.assertIsNone(record['source_review_id'])
+        self.provider.collect_auction.assert_not_called()
+
+    def test_nontrading_days_skip_both_stages(self):
+        self.current = datetime(2026, 12, 5, 23, tzinfo=SHANGHAI)
+        self.service.run('review')
+        self.service.run('selection')
+        self.assertEqual({r['status'] for r in self.service.repository.list()}, {'skipped'})
+        self.provider.collect_review.assert_not_called()
+        self.provider.collect_auction.assert_not_called()
+
+    def test_early_execution_does_not_claim_or_fetch(self):
+        self.current = self.current.replace(hour=22)
+        self.service.run('review')
+        self.current = self.current.replace(hour=9, minute=24)
+        self.service.run('selection')
+        self.assertEqual(self.service.repository.list(), [])
+
+    def test_startup_after_open_marks_selection_missed(self):
+        self.enable_rules()
+        self.service.run('review')
+        self.monday(30)
+        self.service.recover()
+        record = self.service.repository.get('selection', '2026-12-07')
+        self.assertEqual(record['status'], 'missed')
+        self.provider.collect_auction.assert_not_called()
+        self.assertIsNone(self.service.repository.get('review', '2026-12-07'))
+
+    def test_auction_not_ready_retries_only_within_window(self):
+        rules = self.enable_rules()
+        self.service.run('review')
+        self.monday()
+        self.provider.collect_auction.return_value = {'ready': False, 'batches': []}
+        self.service.run('selection')
+        self.assertEqual(self.service.repository.list()[0]['status'], 'data_not_ready')
+        rules.select.assert_not_called()
+        self.provider.collect_auction.return_value = {'ready': True, 'batches': []}
+        self.current += timedelta(seconds=20)
+        self.service.retry_selection()
+        record = self.service.repository.list()[0]
+        self.assertEqual(record['status'], 'success')
+        self.assertEqual(record['attempts'], 2)
+        self.service.retry_selection()
+        self.assertEqual(self.provider.collect_auction.call_count, 2)
+
+    def test_auction_wait_expires_without_post_open_fetch(self):
+        self.enable_rules()
+        self.service.run('review')
+        self.monday()
+        self.provider.collect_auction.return_value = {'ready': False}
+        self.service.run('selection')
+        self.monday(30)
+        self.service.retry_selection()
+        self.assertEqual(self.service.repository.list()[0]['status'], 'missed')
+        self.provider.collect_auction.assert_called_once()
+
+    def test_fetch_finishing_after_deadline_cannot_select(self):
+        rules = self.enable_rules()
+        self.service.run('review')
+        self.monday(29)
+        def fetch(*args):
+            self.monday(30)
+            return {'ready': True}
+        self.provider.collect_auction.side_effect = fetch
+        self.service.run('selection')
+        self.assertEqual(self.service.repository.list()[0]['status'], 'missed')
+        rules.select.assert_not_called()
+
+    def test_restart_keeps_completed_data_and_marks_interrupted(self):
+        self.service.run('review')
+        self.service.repository.claim('selection', '2026-12-07', self.current.isoformat())
+        self.service.repository.interrupt_running(self.current.isoformat())
+        self.assertEqual(self.service.repository.get('selection', '2026-12-07')['status'], 'interrupted')
+        self.assertEqual(self.service.repository.get('review', '2026-12-04')['status'], 'awaiting_rules')
+        self.assertIsNone(self.service.repository.claim('review', '2026-12-04', self.current.isoformat()))
+
+    def test_concurrent_triggers_only_collect_once(self):
+        entered, release = threading.Event(), threading.Event()
+        def fetch(day):
+            entered.set()
+            release.wait(3)
+            return {'trade_date': day.isoformat()}
+        self.provider.collect_review.side_effect = fetch
+        thread = threading.Thread(target=self.service.run, args=('review',))
+        thread.start()
+        try:
+            self.assertTrue(entered.wait(3))
+            self.service.run('review')
+        finally:
+            release.set()
+            thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.provider.collect_review.assert_called_once()
+        self.assertEqual(len(self.service.repository.list()), 1)
+
+    def test_provider_errors_do_not_persist_secrets(self):
+        self.provider.collect_review.side_effect = RuntimeError('Authorization: test-sensitive-value')
+        self.service.run('review')
+        record = self.service.repository.list()[0]
+        self.assertEqual(record['status'], 'failed')
+        self.assertNotIn('test-sensitive-value', str(record))
+
+    def test_configurable_china_time_cron_and_disabled_mode(self):
+        timer = BackgroundScheduler(timezone=SHANGHAI)
+        self.service.register(timer)
+        for kind, hour, minute in [('review', 23, 0), ('selection', 9, 25)]:
+            job = timer.get_job('_limit_up_' + kind)
+            first = job.trigger.get_next_fire_time(None, self.current.replace(hour=0))
+            self.assertEqual((first.hour, first.minute, first.utcoffset()), (hour, minute, timedelta(hours=8)))
+        disabled = LimitUpReviewService(self.root, {'limit_up_review': {'enabled': False}})
+        empty = BackgroundScheduler(timezone=SHANGHAI)
+        disabled.register(empty)
+        disabled.run('review')
+        self.assertEqual(empty.get_jobs(), [])
+        self.assertEqual(self.service.repository.list(), [])
+
+    def test_auction_requires_final_complete_data(self):
+        client = FuyaoMcpClient()
+        async def fake_session(operation):
+            async def call(name, arguments):
+                return {'data': {'data_status': 'not_ready', 'auction_phase': 'final', 'item': []}}
+            return await operation(call)
+        with patch.object(client, '_session_call', side_effect=fake_session):
+            self.assertFalse(client.collect_auction(date(2026, 12, 7), ['600519.SH'])['ready'])
+        async def incomplete_session(operation):
+            async def call(name, arguments):
+                return {'data': {'data_status': 'ready', 'auction_phase': 'final', 'item': [{'thscode': '000001.SZ'}]}}
+            return await operation(call)
+        with patch.object(client, '_session_call', side_effect=incomplete_session):
+            self.assertFalse(client.collect_auction(date(2026, 12, 7), ['600519.SH'])['ready'])
+
+    def test_pool_completeness_rejects_duplicates(self):
+        with self.assertRaises(RuntimeError):
+            FuyaoMcpClient._validate_pool([{'data': {'pagination': {'total': 2}, 'item': [{'thscode': '600519.SH'}]}}])
+        with self.assertRaises(RuntimeError):
+            FuyaoMcpClient._validate_pool([{'data': {'pagination': {'total': 2}, 'item': [{'thscode': '600519.SH'}, {'thscode': '600519.SH'}]}}])
+
+    def test_api_is_read_only_validates_dates_and_exposes_dependencies(self):
+        settings = {'storage': {'data_dir': 'data'}, 'market': {}}
+        with patch.object(app_module, 'ROOT', self.root), patch.object(app_module, 'load_settings', return_value=settings):
+            client = TestClient(app_module.app)
+            try:
+                self.assertEqual(client.get('/api/limit-up/runs').json(), [])
+                self.assertFalse((self.root / 'data').exists())
+                status = client.get('/api/limit-up/status').json()
+                self.assertEqual(status['timezone'], 'Asia/Shanghai')
+                self.assertFalse((self.root / 'data').exists())
+                repository = ReviewRepository(self.root / 'data')
+                run_id = repository.claim('review', '2026-12-04', self.current.isoformat())
+                repository.finish(run_id, 'awaiting_rules', '等待规则', self.current.isoformat(), {'sources': {}})
+                rows = client.get('/api/limit-up/runs?day=2026-12-04').json()
+                self.assertEqual(len(rows), 1)
+                self.assertNotIn('payload', rows[0])
+                detail = client.get('/api/limit-up/runs/review/2026-12-04').json()
+                self.assertEqual(detail['payload'], {'sources': {}})
+                self.assertEqual(client.get('/api/limit-up/runs?day=invalid').status_code, 422)
+                self.assertEqual(client.get('/api/limit-up/runs?limit=101').status_code, 422)
+                self.assertEqual(client.get('/api/limit-up/runs/invalid/2026-12-04').status_code, 404)
+                self.assertEqual(client.get('/api/limit-up/runs/selection/2026-12-04').status_code, 404)
+                self.assertEqual(client.post('/api/limit-up/runs').status_code, 405)
+            finally:
+                client.close()

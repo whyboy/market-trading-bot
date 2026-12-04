@@ -7,6 +7,8 @@ services:
     restart: unless-stopped
     ports:
       - "${TRADING_BIND_ADDRESS:-127.0.0.1}:${TRADING_PORT:-8091}:8091"
+    environment:
+      HITHINK_FINANCE_API_KEY: ${HITHINK_FINANCE_API_KEY:-}
     volumes:
       - trading-data:/app/backend/dev/data
       - trading-logs:/app/backend/dev/logs
