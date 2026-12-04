@@ -64,21 +64,21 @@ def opening_auction_status(response: Response):
     return result
 
 
-@app.get('/api/opening-auction/runs')
-def opening_auction_runs(response: Response, day: date | None = None, limit: int = Query(30, ge=1, le=100)):
+@app.get('/api/opening-auction/daily-records')
+def opening_auction_daily_records(response: Response, day: date | None = None, limit: int = Query(30, ge=1, le=100)):
     """返回执行记录摘要，按交易日筛选并限制数量。"""
     response.headers['Cache-Control'] = 'no-store'
     settings = load_settings()
-    return OpeningAuctionService(ROOT / settings['storage']['data_dir'], settings).list_runs(day=day, limit=limit)
+    return OpeningAuctionService(ROOT / settings['storage']['data_dir'], settings).list_daily_records(day=day, limit=limit)
 
 
-@app.get('/api/opening-auction/runs/{kind}/{day}')
-def opening_auction_run(kind: str, day: date, response: Response):
+@app.get('/api/opening-auction/daily-records/{kind}/{day}')
+def opening_auction_daily_record(kind: str, day: date, response: Response):
     """返回指定阶段和交易日的完整记录，不存在时返回404。"""
     response.headers['Cache-Control'] = 'no-store'
     settings = load_settings()
     try:
-        return OpeningAuctionService(ROOT / settings['storage']['data_dir'], settings).get_run(kind, day)
+        return OpeningAuctionService(ROOT / settings['storage']['data_dir'], settings).get_daily_record(kind, day)
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
 

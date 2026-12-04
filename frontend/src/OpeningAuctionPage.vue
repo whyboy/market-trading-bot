@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 
-type Run = { id: number; status: string; reason: string; result: Record<string, unknown> | null; payload?: Record<string, unknown> | null; analysis_markdown?: string | null }
-type Daily = { day: string; evening_summary_day: string; is_trading_day: boolean; opening_auction: Run | null; evening_summary: Run | null }
+type DailyRecord = { id: number; status: string; reason: string; result: Record<string, unknown> | null; payload?: Record<string, unknown> | null; analysis_markdown?: string | null }
+type Daily = { day: string; evening_summary_day: string; is_trading_day: boolean; opening_auction: DailyRecord | null; evening_summary: DailyRecord | null }
 const beijingDay = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
 const today = ref(beijingDay()), day = ref(today.value), daily = ref<Daily | null>(null)
 const loading = ref(false), error = ref(''), dateList = ref<HTMLElement | null>(null)

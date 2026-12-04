@@ -57,7 +57,7 @@ class OpeningAuctionService:
     def retry_opening_auction(self):
         """仅重试当天因竞价数据未就绪而暂停的选股任务。"""
         current = self.now()
-        record = self.repository.get_run('opening_auction', current.date().isoformat())
+        record = self.repository.get_daily_record('opening_auction', current.date().isoformat())
         if record and record['status'] == 'data_not_ready':
             self.run_stage('opening_auction', retry=True)
 
@@ -73,10 +73,10 @@ class OpeningAuctionService:
                 'previous_trading_day': max(item for item in days if item < day),
                 'next_trading_day': next((item for item in days if item > day), None)}
 
-    def _finish(self, run_id, status, reason='', payload=None, result=None, source=None):
+    def _finish(self, record_id, status, reason='', payload=None, result=None, source=None):
         """记录阶段结束时间并保存结果及前序复盘关联。"""
-        self.repository.finish_run(
-            run_id=run_id, status=status, reason=reason, finished_at=self.now().isoformat(),
+        self.repository.update_daily_record(
+            record_id=record_id, status=status, reason=reason, finished_at=self.now().isoformat(),
             payload=payload, result=result, source_evening_summary_id=source)
 
     @staticmethod
@@ -98,18 +98,18 @@ class OpeningAuctionService:
         due = self.evening_summary_time if kind == 'evening_summary' else self.opening_auction_time
         if current.time() < due:
             return
-        run_id = self.repository.start_run(kind, day.isoformat(), current.isoformat(), retry)
-        if run_id is None:
+        record_id = self.repository.create_daily_record(kind, day.isoformat(), current.isoformat(), retry)
+        if record_id is None:
             return
         source_id = None
         payload = None
         try:
             context = self.get_trading_day(day)
             if not context['is_trading_day']:
-                self._finish(run_id, 'skipped', '休市日，不重复使用上一交易日行情')
+                self._finish(record_id, 'skipped', '休市日，不重复使用上一交易日行情')
                 return
             if kind == 'opening_auction' and current.time() >= self.opening_auction_deadline:
-                self._finish(run_id, 'missed', '已过竞价分析窗口，不补采开盘后的数据')
+                self._finish(record_id, 'missed', '已过竞价分析窗口，不补采开盘后的数据')
                 return
             if kind == 'evening_summary':
                 next_day = context.get('next_trading_day')
@@ -118,43 +118,43 @@ class OpeningAuctionService:
                     next_day = next((value for value in sorted(days) if value > day), None)
                 if next_day is None:
                     raise RuntimeError('交易日历未覆盖下一交易日')
-                self.repository.set_archive_day(run_id, next_day.isoformat())
+                self.repository.set_archive_day(record_id, next_day.isoformat())
                 if not self.provider.is_configured():
-                    self._finish(run_id, 'missing_configuration', '未配置同花顺 API Key')
+                    self._finish(record_id, 'missing_configuration', '未配置同花顺 API Key')
                     return
                 payload = self.provider.collect_evening_summary(day)
-                self.repository.save_raw_data(run_id, payload, self.now().isoformat())
+                self.repository.save_raw_data(record_id, payload, self.now().isoformat())
                 result = self.rules.evening_summary(day.isoformat(), payload)
                 if result is None:
-                    self._finish(run_id, 'awaiting_rules', '行情已保存，复盘规则待定义', payload)
+                    self._finish(record_id, 'awaiting_rules', '行情已保存，复盘规则待定义', payload)
                     return
                 if not isinstance(result, dict) or not isinstance(result.get('summary'), str):
                     raise ValueError('复盘规则输出格式无效')
                 result['watch_symbols'] = self._validate_symbols(result.get('watch_symbols'))
             else:
                 previous = context['previous_trading_day'].isoformat()
-                source = self.repository.get_run('evening_summary', previous)
+                source = self.repository.get_daily_record('evening_summary', previous)
                 source_id = source['id'] if source else None
                 if source is None or source['status'] != 'success':
                     reason = '上一交易日复盘尚未就绪，等待复盘规则或数据' if source else '缺少上一交易日复盘，不使用更早的结果代替'
-                    self._finish(run_id, 'blocked', reason, source=source_id)
+                    self._finish(record_id, 'blocked', reason, source=source_id)
                     return
                 symbols = self._validate_symbols(source['watch_symbols'])
                 if not self.provider.is_configured():
-                    self._finish(run_id, 'missing_configuration', '未配置同花顺 API Key', source=source_id)
+                    self._finish(record_id, 'missing_configuration', '未配置同花顺 API Key', source=source_id)
                     return
                 payload = self.provider.collect_opening_auction(day, symbols) if symbols else {
                     'trade_date': day.isoformat(), 'ready': True, 'batches': [], 'reason': '复盘观察范围为空'}
-                self.repository.save_raw_data(run_id, payload, self.now().isoformat())
+                self.repository.save_raw_data(record_id, payload, self.now().isoformat())
                 if self.now().date() != day or self.now().time() >= self.opening_auction_deadline:
-                    self._finish(run_id, 'missed', '竞价采集完成时已超过分析窗口，不生成选股结果', payload, source=source_id)
+                    self._finish(record_id, 'missed', '竞价采集完成时已超过分析窗口，不生成选股结果', payload, source=source_id)
                     return
                 if payload.get('ready') is not True:
-                    self._finish(run_id, 'data_not_ready', '竞价终态尚未就绪或标的不完整，窗口内等待重试', payload, source=source_id)
+                    self._finish(record_id, 'data_not_ready', '竞价终态尚未就绪或标的不完整，窗口内等待重试', payload, source=source_id)
                     return
                 result = self.rules.select_stocks(day.isoformat(), source['result'], payload)
                 if result is None:
-                    self._finish(run_id, 'awaiting_rules', '竞价数据已保存，选股规则待定义', payload, source=source_id)
+                    self._finish(record_id, 'awaiting_rules', '竞价数据已保存，选股规则待定义', payload, source=source_id)
                     return
                 if not isinstance(result, dict) or not isinstance(result.get('summary'), str) or not isinstance(result.get('selected_stocks'), list):
                     raise ValueError('选股规则输出格式无效')
@@ -162,10 +162,10 @@ class OpeningAuctionService:
                 self._validate_symbols([stock if isinstance(stock, str) else stock['symbol']
                                         for stock in result['selected_stocks']])
             result['rules_version'] = self.rules.version
-            self._finish(run_id, 'success', payload=payload, result=result, source=source_id)
+            self._finish(record_id, 'success', payload=payload, result=result, source=source_id)
         except Exception:
             # 不保存第三方异常原文：HTTP异常/响应中可能带鉴权或账户信息。
-            self._finish(run_id, 'failed', '日历、数据采集或规则执行失败；未产生有效结果', payload, source=source_id)
+            self._finish(record_id, 'failed', '日历、数据采集或规则执行失败；未产生有效结果', payload, source=source_id)
 
     def status(self, timer=None):
         """返回策略配置、数据源状态及各阶段下次执行时间。"""
@@ -180,17 +180,17 @@ class OpeningAuctionService:
                 'mcp_configured': self.provider.is_configured(), 'rules_version': self.rules.version,
                 'next_runs': jobs, 'server_time': self.now().isoformat()}
 
-    def list_runs(self, day=None, limit=30):
+    def list_daily_records(self, day=None, limit=30):
         """按交易日查询记录摘要，列表不包含原始采集数据。"""
         if not 1 <= limit <= 100:
             raise ValueError('查询数量必须在1至100之间')
-        return self.repository.list_runs(day=day.isoformat() if day else None, limit=limit)
+        return self.repository.list_daily_records(day=day.isoformat() if day else None, limit=limit)
 
-    def get_run(self, kind, day):
+    def get_daily_record(self, kind, day):
         """校验阶段并读取详情；阶段无效或记录缺失时抛出 LookupError。"""
         if kind not in ('evening_summary', 'opening_auction'):
             raise LookupError('未知任务阶段')
-        row = self.repository.get_run(kind, day.isoformat())
+        row = self.repository.get_daily_record(kind, day.isoformat())
         if row is None:
             raise LookupError('执行记录不存在')
         return row
@@ -199,8 +199,8 @@ class OpeningAuctionService:
         """配对所选日期的竞价记录与上一交易日复盘，避免跨日错配。"""
         context = self.get_trading_day(day)
         previous = context['previous_trading_day'].isoformat()
-        opening_auction = self.repository.get_run('opening_auction', day.isoformat())
-        evening_summary = self.repository.get_run('evening_summary', previous)
+        opening_auction = self.repository.get_daily_record('opening_auction', day.isoformat())
+        evening_summary = self.repository.get_daily_record('evening_summary', previous)
         return {'day': day.isoformat(), 'evening_summary_day': previous,
                 'is_trading_day': context['is_trading_day'], 'opening_auction': opening_auction,
                 'evening_summary': evening_summary,

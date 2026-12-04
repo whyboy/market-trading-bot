@@ -21,7 +21,7 @@ class OpeningAuctionRepository:
         self.directory.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(self.database, timeout=15)
         connection.row_factory = sqlite3.Row
-        connection.executescript('''CREATE TABLE IF NOT EXISTS execution_records (
+        connection.executescript('''CREATE TABLE IF NOT EXISTS daily_records (
             id INTEGER PRIMARY KEY, kind TEXT NOT NULL, trade_date TEXT NOT NULL,
             archive_day TEXT NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
             started_at TEXT NOT NULL, finished_at TEXT, source_evening_summary_id INTEGER,
@@ -104,40 +104,40 @@ class OpeningAuctionRepository:
                 item['result'] = self._read_json(structured)
         return item
 
-    def start_run(self, kind, day, started_at, retry=False):
+    def create_daily_record(self, kind, day, started_at, retry=False):
         """原子创建阶段记录，仅允许数据未就绪的任务重试。"""
         if kind not in ('evening_summary', 'opening_auction'):
             raise ValueError('未知的执行阶段')
         date.fromisoformat(day)
         with closing(self._connect()) as connection, connection:
             connection.execute('BEGIN IMMEDIATE')
-            row = connection.execute('SELECT * FROM execution_records WHERE kind=? AND trade_date=?', (kind, day)).fetchone()
+            row = connection.execute('SELECT * FROM daily_records WHERE kind=? AND trade_date=?', (kind, day)).fetchone()
             if row:
                 if not retry or row['status'] != 'data_not_ready':
                     return None
-                connection.execute("UPDATE execution_records SET status='running', reason='', started_at=?, finished_at=NULL WHERE id=?", (started_at, row['id']))
+                connection.execute("UPDATE daily_records SET status='running', reason='', started_at=?, finished_at=NULL WHERE id=?", (started_at, row['id']))
                 return row['id']
-            return connection.execute("INSERT INTO execution_records(kind,trade_date,archive_day,status,started_at) VALUES (?,?,?,'running',?)", (kind, day, day, started_at)).lastrowid
+            return connection.execute("INSERT INTO daily_records(kind,trade_date,archive_day,status,started_at) VALUES (?,?,?,'running',?)", (kind, day, day, started_at)).lastrowid
 
-    def set_archive_day(self, run_id, day):
+    def set_archive_day(self, record_id, day):
         """将晚间资料归入下一买入交易日目录。"""
         date.fromisoformat(day)
         with closing(self._connect()) as connection, connection:
-            connection.execute("UPDATE execution_records SET archive_day=? WHERE id=? AND status='running'", (day, run_id))
+            connection.execute("UPDATE daily_records SET archive_day=? WHERE id=? AND status='running'", (day, record_id))
 
-    def save_raw_data(self, run_id, payload, captured_at):
+    def save_raw_data(self, record_id, payload, captured_at):
         """分析前先落盘原始数据，失败时仍保留已采集资料。"""
         with closing(self._connect()) as connection, connection:
-            record = connection.execute("SELECT * FROM execution_records WHERE id=? AND status='running'", (run_id,)).fetchone()
+            record = connection.execute("SELECT * FROM daily_records WHERE id=? AND status='running'", (record_id,)).fetchone()
             if record is not None:
                 path = self._save_raw_data(record, payload, captured_at)
-                connection.execute('UPDATE execution_records SET raw_data_path=? WHERE id=?', (path, run_id))
+                connection.execute('UPDATE daily_records SET raw_data_path=? WHERE id=?', (path, record_id))
 
-    def finish_run(self, run_id, status, reason, finished_at, payload=None, result=None, source_evening_summary_id=None):
+    def update_daily_record(self, record_id, status, reason, finished_at, payload=None, result=None, source_evening_summary_id=None):
         """将正文写入 Markdown，仅在数据库保存状态、路径和结构化名单。"""
         with closing(self._connect()) as connection, connection:
             connection.execute('BEGIN IMMEDIATE')
-            record = connection.execute("SELECT * FROM execution_records WHERE id=? AND status='running'", (run_id,)).fetchone()
+            record = connection.execute("SELECT * FROM daily_records WHERE id=? AND status='running'", (record_id,)).fetchone()
             if record is None:
                 return
             raw_path = record['raw_data_path']
@@ -153,9 +153,9 @@ class OpeningAuctionRepository:
                 analysis_path = str(path.relative_to(self.directory))
             watch = result.get('watch_symbols', []) if result else []
             selected = result.get('selected_stocks', []) if result else []
-            connection.execute('''UPDATE execution_records SET status=?,reason=?,finished_at=?,raw_data_path=?,
+            connection.execute('''UPDATE daily_records SET status=?,reason=?,finished_at=?,raw_data_path=?,
                 analysis_path=?,watch_symbols=?,selected_stocks=?,source_evening_summary_id=? WHERE id=?''',
-                (status, reason, finished_at, raw_path, analysis_path, json.dumps(watch), json.dumps(selected), source_evening_summary_id, run_id))
+                (status, reason, finished_at, raw_path, analysis_path, json.dumps(watch), json.dumps(selected), source_evening_summary_id, record_id))
             if status == 'success' and record['kind'] == 'opening_auction':
                 for stock in selected:
                     symbol = stock if isinstance(stock, str) else stock['symbol']
@@ -167,26 +167,26 @@ class OpeningAuctionRepository:
         if not self.database.exists():
             return
         with closing(self._connect()) as connection, connection:
-            connection.execute("UPDATE execution_records SET status='interrupted',reason='进程退出前任务未完成，未自动重跑',finished_at=? WHERE status='running'", (finished_at,))
+            connection.execute("UPDATE daily_records SET status='interrupted',reason='进程退出前任务未完成，未自动重跑',finished_at=? WHERE status='running'", (finished_at,))
 
-    def get_run(self, kind, day):
+    def get_daily_record(self, kind, day):
         """只读查询指定阶段和数据日期的记录及文件内容。"""
         if not self.database.exists():
             return None
         with closing(sqlite3.connect(f'{self.database.resolve().as_uri()}?mode=ro', uri=True)) as connection:
             connection.row_factory = sqlite3.Row
-            return self._decode(connection.execute('SELECT * FROM execution_records WHERE kind=? AND trade_date=?', (kind, day)).fetchone())
+            return self._decode(connection.execute('SELECT * FROM daily_records WHERE kind=? AND trade_date=?', (kind, day)).fetchone())
 
-    def list_runs(self, day=None, limit=30):
+    def list_daily_records(self, day=None, limit=30):
         """只读查询执行记录摘要，不加载 Markdown 正文。"""
         if not self.database.exists():
             return []
         with closing(sqlite3.connect(f'{self.database.resolve().as_uri()}?mode=ro', uri=True)) as connection:
             connection.row_factory = sqlite3.Row
             if day:
-                rows = connection.execute('SELECT * FROM execution_records WHERE trade_date=? ORDER BY id DESC LIMIT ?', (day, limit))
+                rows = connection.execute('SELECT * FROM daily_records WHERE trade_date=? ORDER BY id DESC LIMIT ?', (day, limit))
             else:
-                rows = connection.execute('SELECT * FROM execution_records ORDER BY trade_date DESC,id DESC LIMIT ?', (limit,))
+                rows = connection.execute('SELECT * FROM daily_records ORDER BY trade_date DESC,id DESC LIMIT ?', (limit,))
             result = [dict(row) for row in rows]
             for item in result:
                 for field in ('watch_symbols', 'selected_stocks'):
