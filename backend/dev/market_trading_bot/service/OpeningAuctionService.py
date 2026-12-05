@@ -1,4 +1,5 @@
 """23点复盘与下一交易日9:25选股的独立研究流水线。"""
+import logging
 import math
 import re
 from datetime import date, datetime, time
@@ -8,6 +9,8 @@ from market_trading_bot.strategy.opening_auction.CodexEveningReport import Codex
 from market_trading_bot.strategy.opening_auction.EveningMarketSummary import EveningMarketSummary
 from market_trading_bot.strategy.opening_auction.FuyaoMcpClient import FuyaoMcpClient
 from market_trading_bot.strategy.opening_auction.OpeningAuctionStrategy import OpeningAuctionStrategy
+
+LOGGER = logging.getLogger(__name__)
 
 
 class OpeningAuctionService:
@@ -90,13 +93,6 @@ class OpeningAuctionService:
                 self._finish(record_id, 'missed', '已过竞价分析窗口，不补采开盘后的数据')
                 return
             if kind == 'evening_summary':
-                next_day = context.get('next_trading_day')
-                if next_day is None:
-                    days = MarketProvider(self.settings['market']).trading_calendar()
-                    next_day = next((value for value in sorted(days) if value > day), None)
-                if next_day is None:
-                    raise RuntimeError('交易日历未覆盖下一交易日')
-                self.repository.set_archive_day(record_id, next_day.isoformat())
                 if not self.provider.is_configured():
                     self._finish(record_id, 'missing_configuration', '未配置同花顺 API Key')
                     return
@@ -141,8 +137,9 @@ class OpeningAuctionService:
                                         for stock in result['selected_stocks']])
             result['rules_version'] = self.rules.version
             self._finish(record_id, 'success', payload=payload, result=result, source=source_id)
-        except Exception:
-            # 不保存第三方异常原文：HTTP异常/响应中可能带鉴权或账户信息。
+        except Exception as exc:
+            # 不保存或打印第三方异常原文：HTTP异常/响应中可能带鉴权或账户信息。
+            LOGGER.warning('集合竞价阶段执行失败: kind=%s day=%s error_type=%s', kind, day.isoformat(), type(exc).__name__)
             self._finish(record_id, 'failed', '日历、数据采集或规则执行失败；未产生有效结果', payload, source=source_id)
 
     def regenerate_evening_summary(self, day):
@@ -255,9 +252,11 @@ class OpeningAuctionService:
             result.update(watch_symbols=[], selected_stocks=[], report_only=True,
                           market_summary=summary, rules_version=self.rules.version)
             self._finish(record_id, 'success', result=result)
-        except FileNotFoundError:
+        except FileNotFoundError as exc:
+            LOGGER.warning('晚间报告跳过(缺少执行环境或文件): day=%s filename=%s', day, exc.filename)
             self._finish(record_id, 'awaiting_analysis', '行情摘要已保存，运行环境未安装 Codex CLI')
-        except Exception:
+        except Exception as exc:
+            LOGGER.warning('晚间报告生成失败: day=%s error_type=%s', day, type(exc).__name__)
             self._finish(record_id, 'analysis_failed', '行情摘要已保存；报告生成失败，请检查 Codex 登录、额度或输出格式后重试')
 
     def _finish(self, record_id, status, reason='', payload=None, result=None, source=None):

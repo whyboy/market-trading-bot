@@ -1,14 +1,18 @@
 """只读同花顺 MCP 数据适配器，凭据仅来自环境变量。"""
 import asyncio
 import json
+import logging
 import os
 from datetime import datetime, time, timedelta
 from market_trading_bot.market.MarketProvider import SHANGHAI
+
+LOGGER = logging.getLogger(__name__)
 
 
 class FuyaoMcpClient:
     endpoint = 'https://fuyao.aicubes.cn/mcp/a-share'
     index_endpoint = 'https://fuyao.aicubes.cn/mcp/a-share-index'
+    index_symbols = ('000001.SH', '399001.SZ', '399006.SZ')
 
     @staticmethod
     def is_configured():
@@ -16,8 +20,8 @@ class FuyaoMcpClient:
         return bool(os.environ.get('HITHINK_FINANCE_API_KEY', '').strip())
 
     def collect_evening_summary(self, day):
-        """采集指定交易日的涨停、跌停、炸板全量分页及连板天梯。"""
-        async def collect(call):
+        """采集指定交易日的涨跌停/炸板池、连板天梯、全市场快照及主要指数日线。"""
+        async def collect_a_share(call):
             date_ms = int(datetime.combine(day, time(), SHANGHAI).timestamp() * 1000)
             result = {'trade_date': day.isoformat(), 'sources': {}, 'scope': '同花顺原始股票池口径', 'collection_warnings': []}
             for pool in ('limit_up_pool', 'limit_down_pool', 'limit_break_pool'):
@@ -33,48 +37,69 @@ class FuyaoMcpClient:
                         pages.append(await call(name, {'date_ms': date_ms, 'page': page, 'size': 200}))
                     rows = self._validate_pool(pages)
                     result['sources'][pool] = {'pages': pages, 'count': len(rows)}
-                except Exception:
+                except Exception as exc:
+                    LOGGER.warning('晚间股票池采集失败: day=%s pool=%s error_type=%s', day.isoformat(), pool, type(exc).__name__)
                     result['collection_warnings'].append(f'{pool} 采集失败或分页不完整')
             try:
                 result['sources']['ladder'] = await call('get_a_share_special_data_limit_up_ladder', {})
-            except Exception:
+            except Exception as exc:
+                LOGGER.warning('晚间连板天梯采集失败: day=%s error_type=%s', day.isoformat(), type(exc).__name__)
                 result['collection_warnings'].append('连板天梯采集失败，使用有效涨停池统计当日梯队')
-            return result
-        result = asyncio.run(self._with_session(collect))
-        # 可选来源分别采集；指数权限失败不丢弃已取得的涨跌停资料。
-        try:
-            result['sources']['market_snapshot'] = self.collect_market_snapshot()
-        except Exception:
-            result['collection_warnings'].append('全市场快照采集失败')
-        result['sources']['indices'] = {}
-        for symbol in ('000001.SH', '399001.SZ', '399006.SZ'):
             try:
-                result['sources']['indices'][symbol] = self.collect_index_history(symbol, day)
-            except Exception:
+                result['sources']['market_snapshot'] = await self._collect_market_snapshot(call)
+            except Exception as exc:
+                LOGGER.warning('晚间全市场快照采集失败: day=%s error_type=%s', day.isoformat(), type(exc).__name__)
+                result['collection_warnings'].append('全市场快照采集失败')
+            return result
+
+        async def collect_indices(call):
+            indices = {}
+            warnings = []
+            for symbol in self.index_symbols:
+                try:
+                    indices[symbol] = await self._collect_index_history(call, symbol, day)
+                except Exception as exc:
+                    LOGGER.warning('晚间指数日线采集失败: day=%s symbol=%s error_type=%s', day.isoformat(), symbol, type(exc).__name__)
+                    warnings.append(f'{symbol} 指数日线采集失败')
+            return indices, warnings
+
+        result = asyncio.run(self._with_session(collect_a_share, timeout_seconds=300))
+        # 指数端点独立建立单次会话；权限或网络失败不丢弃已取得的 A 股资料。
+        try:
+            indices, index_warnings = asyncio.run(self._with_session(collect_indices, endpoint=self.index_endpoint))
+            result['sources']['indices'] = indices
+            result['collection_warnings'].extend(index_warnings)
+        except Exception as exc:
+            LOGGER.warning('晚间指数会话采集失败: day=%s error_type=%s', day.isoformat(), type(exc).__name__)
+            result['sources']['indices'] = {}
+            for symbol in self.index_symbols:
                 result['collection_warnings'].append(f'{symbol} 指数日线采集失败')
         return result
 
+    async def _collect_market_snapshot(self, call):
+        first = await call('get_a_share_prices_snapshot', {'limit': 100, 'offset': 0})
+        total = first['data'].get('total')
+        if not isinstance(total, int) or not 0 <= total <= 20000:
+            raise RuntimeError('全市场快照总数无效')
+        pages = [first]
+        for offset in range(100, total, 100):
+            pages.append(await call('get_a_share_prices_snapshot', {'limit': 100, 'offset': offset}))
+        return {'pages': pages}
+
+    async def _collect_index_history(self, call, symbol, day):
+        return await call('get_a_share_index_prices_historical', {
+            'thscode': symbol, 'interval': '1d',
+            'start': int(datetime.combine(day - timedelta(days=40), time(), SHANGHAI).timestamp() * 1000),
+            'end': int(datetime.combine(day + timedelta(days=1), time(), SHANGHAI).timestamp() * 1000) - 1})
+
     def collect_market_snapshot(self):
         """完整分页采集 A 股快照；日期有效性由摘要层检查。"""
-        async def collect(call):
-            first = await call('get_a_share_prices_snapshot', {'limit': 100, 'offset': 0})
-            total = first['data'].get('total')
-            if not isinstance(total, int) or not 0 <= total <= 20000:
-                raise RuntimeError('全市场快照总数无效')
-            pages = [first]
-            for offset in range(100, total, 100):
-                pages.append(await call('get_a_share_prices_snapshot', {'limit': 100, 'offset': offset}))
-            return {'pages': pages}
-        return asyncio.run(self._with_session(collect))
+        return asyncio.run(self._with_session(self._collect_market_snapshot, timeout_seconds=300))
 
     def collect_index_history(self, symbol, day):
         """按日期读取指数日线，包含前收盘用于计算涨跌幅。"""
-        async def collect(call):
-            return await call('get_a_share_index_prices_historical', {
-                'thscode': symbol, 'interval': '1d',
-                'start': int(datetime.combine(day - timedelta(days=40), time(), SHANGHAI).timestamp() * 1000),
-                'end': int(datetime.combine(day + timedelta(days=1), time(), SHANGHAI).timestamp() * 1000) - 1})
-        return asyncio.run(self._with_session(collect, endpoint=self.index_endpoint))
+        return asyncio.run(self._with_session(
+            lambda call: self._collect_index_history(call, symbol, day), endpoint=self.index_endpoint))
 
     def collect_opening_auction(self, day, symbols):
         """按百只分批采集竞价终态，仅在全部标的齐全时返回就绪。"""
@@ -103,7 +128,7 @@ class FuyaoMcpClient:
             return response['data']['item']
         return asyncio.run(self._with_session(collect))
 
-    async def _with_session(self, operation, endpoint=None):
+    async def _with_session(self, operation, endpoint=None, timeout_seconds=120):
         """建立限时 MCP 会话，校验工具响应后执行采集操作。"""
         # 延迟导入：未启用复盘时不要求加载 MCP 依赖。
         import httpx
@@ -114,7 +139,7 @@ class FuyaoMcpClient:
         key = os.environ.get('HITHINK_FINANCE_API_KEY', '').strip()
         if not key:
             raise RuntimeError('同花顺 API Key 未配置')
-        async with asyncio.timeout(120):
+        async with asyncio.timeout(timeout_seconds):
             async with httpx.AsyncClient(headers={'X-api-key': key}, timeout=20) as http:
                 async with streamable_http_client(endpoint or self.endpoint, http_client=http) as (read, write, _):
                     async with ClientSession(read, write, read_timeout_seconds=timedelta(seconds=20)) as session:

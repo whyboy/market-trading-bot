@@ -1,11 +1,14 @@
 """通过已登录的本机 Codex CLI 解释已落盘的事实摘要。"""
 import hashlib
 import json
+import logging
 import os
 import signal
 import subprocess
 import tempfile
 from pathlib import Path
+
+LOGGER = logging.getLogger(__name__)
 
 
 class CodexEveningReport:
@@ -48,10 +51,14 @@ class CodexEveningReport:
                     except ProcessLookupError:
                         pass
                     process.communicate()
+                    LOGGER.warning('Codex 晚间报告生成超时: day=%s timeout_seconds=%s', day, timeout)
                     raise RuntimeError('Codex 报告生成超时') from None
                 if process.returncode != 0 or not output_path.exists():
+                    LOGGER.warning('Codex 晚间报告执行失败: day=%s returncode=%s output_exists=%s',
+                                   day, process.returncode, output_path.exists())
                     raise RuntimeError('Codex 报告生成失败，请检查运行用户的 CLI 登录和额度')
             if output_path.stat().st_size > 100_000:
+                LOGGER.warning('Codex 晚间报告输出超限: day=%s size=%s', day, output_path.stat().st_size)
                 raise ValueError('Codex 报告超过输出上限')
             result = json.loads(output_path.read_text(encoding='utf-8'))
         expected = ['大盘概览', '市场情绪', '题材与梯队', '风险与缺失数据', '次日待验证假设']
@@ -59,6 +66,7 @@ class CodexEveningReport:
         if (not isinstance(sections, list) or len(sections) != len(expected) or
                 [section.get('title') for section in sections if isinstance(section, dict)] != expected or
                 any(not isinstance(section.get('text'), str) or not section['text'].strip() for section in sections)):
+            LOGGER.warning('Codex 晚间报告输出结构不合格: day=%s', day)
             raise ValueError('Codex 报告结构不合格')
         return {'summary': '\n\n'.join(f'## {section["title"]}\n\n{section["text"].strip()}' for section in sections),
                 'sections': sections, 'watch_symbols': [], 'report_only': True,

@@ -31,12 +31,6 @@ class OpeningAuctionRepository:
                 return row['id']
             return connection.execute("INSERT INTO daily_records(kind,trade_date,archive_day,status,started_at) VALUES (?,?,?,'running',?)", (kind, day, day, started_at)).lastrowid
 
-    def set_archive_day(self, record_id, day):
-        """将晚间资料归入下一买入交易日目录。"""
-        date.fromisoformat(day)
-        with closing(self._connect()) as connection, connection:
-            connection.execute("UPDATE daily_records SET archive_day=? WHERE id=? AND status='running'", (day, record_id))
-
     def save_raw_data(self, record_id, payload, captured_at):
         """分析前先落盘原始数据，失败时仍保留已采集资料。"""
         with closing(self._connect()) as connection, connection:
@@ -46,12 +40,12 @@ class OpeningAuctionRepository:
                 connection.execute('UPDATE daily_records SET raw_data_path=? WHERE id=?', (path, record_id))
 
     def save_evening_data(self, record_id, payload, summary, captured_at):
-        """保留完整响应 JSON，将确定性摘要写入 raw_data.md。"""
+        """保留完整响应 JSON，将确定性摘要写入 evening_facts.md。"""
         with closing(self._connect()) as connection, connection:
             record = connection.execute("SELECT * FROM daily_records WHERE id=? AND status='running'", (record_id,)).fetchone()
             if record is None:
                 return
-            original_path = self._path(record['archive_day'], 'evening_source').with_suffix('.json')
+            original_path = self._path(record['trade_date'], 'evening_raw.json')
             self._write(original_path, json.dumps(payload, ensure_ascii=False, allow_nan=False, indent=2))
             compact = {'trade_date': record['trade_date'], 'market_summary': summary,
                        'source_path': str(original_path.relative_to(self.directory)),
@@ -60,11 +54,11 @@ class OpeningAuctionRepository:
             connection.execute('UPDATE daily_records SET raw_data_path=? WHERE id=?', (path, record_id))
 
     def restart_evening_analysis(self, day, started_at):
-        """仅认领失败或等待分析且已有摘要的记录，避免重新采集。"""
+        """仅认领失败、等待分析或中断且已有摘要的记录，避免重新采集。"""
         with closing(self._connect()) as connection, connection:
             connection.execute('BEGIN IMMEDIATE')
             row = connection.execute("SELECT * FROM daily_records WHERE kind='evening_summary' AND trade_date=?", (day,)).fetchone()
-            if row is None or not row['raw_data_path'] or row['status'] not in ('analysis_failed', 'awaiting_analysis'):
+            if row is None or not row['raw_data_path'] or row['status'] not in ('analysis_failed', 'awaiting_analysis', 'interrupted'):
                 return None
             connection.execute("UPDATE daily_records SET status='running',reason='',started_at=?,finished_at=NULL WHERE id=?", (started_at, row['id']))
             return row['id']
@@ -81,10 +75,12 @@ class OpeningAuctionRepository:
                 raw_path = self._save_raw_data(record, payload, finished_at)
             analysis_path = None
             if result is not None:
-                path = self._path(record['archive_day'], record['kind'] + '_data')
-                content = (f'# {record["archive_day"]} 分析结果\n\n数据日期：{record["trade_date"]}\n\n'
+                filename = 'evening_report.md' if record['kind'] == 'evening_summary' else 'auction_report.md'
+                title = '晚间复盘报告' if record['kind'] == 'evening_summary' else '开盘集合竞价报告'
+                path = self._path(record['trade_date'], filename)
+                content = (f'# {record["trade_date"]} {title}\n\n数据日期：{record["trade_date"]}\n\n'
                            f'{result.get("summary", "")}\n\n<!-- structured-result -->\n## 结构化结果\n\n```json\n'
-                           f'{json.dumps(result, ensure_ascii=False, indent=2)}\n```\n')
+                           f'{json.dumps(result, ensure_ascii=False, allow_nan=False, indent=2)}\n```\n')
                 self._write(path, content)
                 analysis_path = str(path.relative_to(self.directory))
             watch = result.get('watch_symbols', []) if result else []
@@ -183,10 +179,10 @@ class OpeningAuctionRepository:
             PRIMARY KEY(selection_date, symbol, day_offset));''')
         return connection
 
-    def _path(self, day, name):
-        """以计划买入交易日生成包含日期的资料路径。"""
+    def _path(self, day, filename):
+        """按实际行情交易日生成包含日期前缀的资料路径。"""
         day = date.fromisoformat(day).isoformat()
-        return self.directory / day / f'{day}_{name}.md'
+        return self.directory / day / f'{day}_{filename}'
 
     @staticmethod
     def _write(path, content):
@@ -204,27 +200,22 @@ class OpeningAuctionRepository:
             if temporary and os.path.exists(temporary):
                 os.unlink(temporary)
 
-    @staticmethod
-    def _section(kind, data, trade_date, captured_at):
-        title = '晚间复盘' if kind == 'evening_summary' else '开盘集合竞价'
-        encoded = json.dumps(data, ensure_ascii=False, allow_nan=False, indent=2).replace('<', '\\u003c')
-        note = '统计由 Python 生成，缺失值不补零；原始响应见 source_path。\n\n' if 'market_summary' in data else ''
-        return (f'<!-- {kind}:start -->\n## {title}\n\n'
-                f'数据日期：{trade_date}\n\n采集时间：{captured_at}\n\n'
-                f'{note}```json\n{encoded}\n```\n'
-                f'<!-- {kind}:end -->')
-
     def _save_raw_data(self, record, payload, captured_at):
-        path = self._path(record['archive_day'], 'raw_data')
         kind = record['kind']
-        section = self._section(kind, payload, record['trade_date'], captured_at)
+        trade_date = record['trade_date']
+        if kind == 'opening_auction':
+            path = self._path(trade_date, 'auction_raw.json')
+            encoded = json.dumps(payload, ensure_ascii=False, allow_nan=False, indent=2)
+            with self._file_lock:
+                self._write(path, encoded)
+            return str(path.relative_to(self.directory))
+        path = self._path(trade_date, 'evening_facts.md')
+        encoded = json.dumps(payload, ensure_ascii=False, allow_nan=False, indent=2)
+        note = '统计由 Python 生成，缺失值不补零；原始响应见 source_path。\n\n' if 'market_summary' in payload else ''
+        content = (f'# {trade_date} 晚间复盘事实摘要\n\n'
+                   f'数据日期：{trade_date}\n\n采集时间：{captured_at}\n\n'
+                   f'{note}```json\n{encoded}\n```\n')
         with self._file_lock:
-            content = path.read_text(encoding='utf-8') if path.exists() else f'# {record["archive_day"]} MCP 原始数据\n'
-            pattern = rf'<!-- {kind}:start -->.*?<!-- {kind}:end -->'
-            if re.search(pattern, content, flags=re.S):
-                content = re.sub(pattern, lambda _: section, content, flags=re.S)
-            else:
-                content = content.rstrip() + '\n\n' + section + '\n'
             self._write(path, content)
         return str(path.relative_to(self.directory))
 
@@ -245,13 +236,18 @@ class OpeningAuctionRepository:
             path = self.directory / item['raw_data_path']
             if path.exists():
                 content = path.read_text(encoding='utf-8')
-                section = re.search(rf'<!-- {item["kind"]}:start -->(.*?)<!-- {item["kind"]}:end -->', content, re.S)
-                item['raw_markdown'] = section.group(1).strip() if section else None
-                item['payload'] = self._read_json(section.group(1)) if section else None
+                if path.suffix == '.json':
+                    item['raw_markdown'] = content.strip()
+                    item['payload'] = json.loads(content)
+                else:
+                    section = re.search(rf'<!-- {item["kind"]}:start -->(.*?)<!-- {item["kind"]}:end -->', content, re.S)
+                    text = section.group(1).strip() if section else content.strip()
+                    item['raw_markdown'] = text
+                    item['payload'] = self._read_json(text)
         if item['analysis_path']:
             path = self.directory / item['analysis_path']
             if path.exists():
                 item['analysis_markdown'] = path.read_text(encoding='utf-8')
-                structured = item['analysis_markdown'].split('<!-- structured-result -->', 1)[-1]
+                structured = item['analysis_markdown'].rsplit('<!-- structured-result -->', 1)[-1]
                 item['result'] = self._read_json(structured)
         return item

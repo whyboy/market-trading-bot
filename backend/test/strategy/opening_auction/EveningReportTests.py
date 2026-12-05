@@ -35,7 +35,10 @@ class EveningReportTests(unittest.TestCase):
         self.service.run_stage('evening_summary')
         row = self.service.repository.get_daily_record('evening_summary', '2026-12-04')
         self.assertEqual(row['status'], 'success')
-        self.assertEqual(row['archive_day'], '2026-12-07')
+        self.assertEqual(row['archive_day'], '2026-12-04')
+        self.assertEqual(row['raw_data_path'], '2026-12-04/2026-12-04_evening_facts.md')
+        self.assertEqual(row['analysis_path'], '2026-12-04/2026-12-04_evening_report.md')
+        self.assertEqual(row['payload']['source_path'], '2026-12-04/2026-12-04_evening_raw.json')
         self.assertEqual(row['result']['watch_symbols'], [])
         self.assertTrue(row['result']['report_only'])
         self.reporter.generate.assert_called_once_with(row['raw_markdown'], '2026-12-04')
@@ -48,7 +51,10 @@ class EveningReportTests(unittest.TestCase):
 
     def test_report_failure_and_retry_do_not_refetch_or_duplicate_records(self):
         self.reporter.generate.side_effect = RuntimeError('sensitive provider error')
-        self.service.run_stage('evening_summary')
+        with self.assertLogs('market_trading_bot.service.OpeningAuctionService', level='WARNING') as captured:
+            self.service.run_stage('evening_summary')
+        self.assertTrue(any('RuntimeError' in message for message in captured.output))
+        self.assertFalse(any('sensitive' in message for message in captured.output))
         row = self.service.get_evening_summary(date(2026, 12, 4))['record']
         self.assertEqual(row['status'], 'analysis_failed')
         self.assertNotIn('sensitive', row['reason'])
@@ -61,6 +67,16 @@ class EveningReportTests(unittest.TestCase):
         self.assertEqual(len(self.service.repository.list_daily_records()), 1)
         with self.assertRaises(ValueError):
             self.service.regenerate_evening_summary(date(2026, 12, 4))
+
+    def test_interrupted_record_with_saved_facts_can_be_regenerated(self):
+        record_id = self.service.repository.create_daily_record('evening_summary', '2026-12-04', self.current.isoformat())
+        self.service.repository.save_evening_data(record_id, evening_payload(),
+            {'indices': [{'close': 102}], 'sentiment': {'limit_up_count': 3}}, self.current.isoformat())
+        self.service.repository.interrupt_running(self.current.isoformat())
+        self.assertEqual(self.service.get_evening_summary(date(2026, 12, 4))['record']['status'], 'interrupted')
+        row = self.service.regenerate_evening_summary(date(2026, 12, 4))
+        self.assertEqual(row['status'], 'success')
+        self.provider.collect_evening_summary.assert_not_called()
 
     def test_missing_codex_can_retry_and_read_only_api_does_not_require_calendar(self):
         self.reporter.generate.side_effect = FileNotFoundError()
