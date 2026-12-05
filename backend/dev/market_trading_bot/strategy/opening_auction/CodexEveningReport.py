@@ -24,7 +24,7 @@ class CodexEveningReport:
         prompt = (Path(__file__).with_name('evening-summary-prompt.txt').read_text(encoding='utf-8')
                   + f'\n数据日期：{day}\n<market_facts>\n{raw_markdown}\n</market_facts>')
         schema = {'type': 'object', 'additionalProperties': False, 'required': ['sections'], 'properties': {
-            'sections': {'type': 'array', 'minItems': 5, 'maxItems': 5, 'items': {
+            'sections': {'type': 'array', 'minItems': 6, 'maxItems': 6, 'items': {
                 'type': 'object', 'additionalProperties': False, 'required': ['title', 'text'],
                 'properties': {'title': {'type': 'string'}, 'text': {'type': 'string'}}}}}}
         timeout = int(self.config.get('timeout_seconds', 300))
@@ -61,7 +61,7 @@ class CodexEveningReport:
                 LOGGER.warning('Codex 晚间报告输出超限: day=%s size=%s', day, output_path.stat().st_size)
                 raise ValueError('Codex 报告超过输出上限')
             result = json.loads(output_path.read_text(encoding='utf-8'))
-        expected = ['大盘概览', '市场情绪', '题材与梯队', '风险与缺失数据', '次日待验证假设']
+        expected = ['大盘概览', '市场情绪', '题材与梯队', '明日跟踪观察池', '风险与缺失数据', '次日待验证假设']
         sections = result.get('sections')
         if (not isinstance(sections, list) or len(sections) != len(expected) or
                 [section.get('title') for section in sections if isinstance(section, dict)] != expected or

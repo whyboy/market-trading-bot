@@ -112,7 +112,7 @@ class EveningReportTests(unittest.TestCase):
         self.provider.collect_opening_auction.assert_not_called()
 
     def test_codex_command_is_isolated_and_validates_structured_output(self):
-        titles = ['大盘概览', '市场情绪', '题材与梯队', '风险与缺失数据', '次日待验证假设']
+        titles = ['大盘概览', '市场情绪', '题材与梯队', '明日跟踪观察池', '风险与缺失数据', '次日待验证假设']
         def process(command, **kwargs):
             self.assertEqual(command[0], 'codex')
             self.assertIn('--ignore-user-config', command)
@@ -130,7 +130,7 @@ class EveningReportTests(unittest.TestCase):
             return mock
         with patch('market_trading_bot.strategy.opening_auction.CodexEveningReport.subprocess.Popen', side_effect=process):
             result = CodexEveningReport({'model': 'configured-model', 'timeout_seconds': 45}).generate('摘要事实', '2026-12-04')
-            self.assertEqual(len(result['sections']), 5)
+            self.assertEqual(len(result['sections']), 6)
             self.assertTrue(result['report_only'])
             self.assertEqual(result['watch_symbols'], [])
             self.assertEqual(len(result['generator']['input_sha256']), 64)

@@ -106,6 +106,7 @@ class EveningScoringEngineTests(unittest.TestCase):
         self.assertEqual(sector['follower_count'], 1)
         self.assertEqual(sector['leader_code'], '600001.SH')
         self.assertGreaterEqual(sector['score'], 75)
+        self.assertIn(sector['tier'], ('顶级主线', '优质支线'))
 
         by_code = {item['thscode']: item for item in scored['candidates']}
         self.assertEqual(by_code['600001.SH']['tier'], 'A')
@@ -117,3 +118,11 @@ class EveningScoringEngineTests(unittest.TestCase):
         self.assertEqual(by_code['600005.SH']['tier'], 'C')
         self.assertIn('ST标的排除', by_code['600005.SH']['risk_flags'])
         self.assertEqual(scored['summary_counts'], {'A': 1, 'B': 1, 'C': 2, 'total': 4})
+
+        # 验证两层明日跟踪观察池：外层板块分档，内层仅含 A/B 类个股，C 类不进入
+        watchlist = scored['watchlist_by_sector']
+        self.assertEqual(len(watchlist), 1)
+        self.assertEqual(watchlist[0]['sector_name'], '人形机器人')
+        self.assertEqual(watchlist[0]['sector_tier'], sector['tier'])
+        self.assertEqual([s['thscode'] for s in watchlist[0]['stocks']], ['600001.SH', '600002.SH'])
+        self.assertEqual([s['tier'] for s in watchlist[0]['stocks']], ['A', 'B'])

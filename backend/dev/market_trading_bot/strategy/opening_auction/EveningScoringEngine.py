@@ -16,9 +16,14 @@ class EveningScoringEngine:
         (90, '高潮', 'climax', 0.6),
         (101, '过热', 'overheated', 0.3),
     )
+    SECTOR_TIERS = (
+        (80, '顶级主线', 'top_main'),
+        (65, '优质支线', 'strong_branch'),
+        (50, '普通热点', 'normal_hotspot'),
+    )
 
     def score(self, day, summary, payload, previous_limit_up_codes=None):
-        """基于确定性行情统计与扩展源计算情绪5档、概念板块结构分及单标的A/B/C评分。"""
+        """基于确定性行情统计与扩展源计算情绪5档、概念板块结构分、单标的A/B/C评分及按板块分组的明日观察池。"""
         sources = payload.get('sources', {}) if isinstance(payload, dict) else {}
         snapshot_map = self._snapshot_map(sources.get('market_snapshot'), day)
         limit_up_rows = self._limit_up_rows(sources.get('limit_up_pool'), day)
@@ -26,6 +31,7 @@ class EveningScoringEngine:
         sectors, stock_to_sectors = self._score_sectors(day, summary, sources, limit_up_rows, snapshot_map)
         candidates = self._score_candidates(
             day, sources, limit_up_rows, snapshot_map, market_sentiment, sectors, stock_to_sectors)
+        watchlist_by_sector = self._build_watchlist_by_sector(sectors, candidates)
         counts = Counter(item['tier'] for item in candidates)
         return {
             'version': self.version,
@@ -35,6 +41,7 @@ class EveningScoringEngine:
             'market_sentiment': market_sentiment,
             'sectors': sectors,
             'candidates': candidates,
+            'watchlist_by_sector': watchlist_by_sector,
             'summary_counts': {
                 'A': counts.get('A', 0),
                 'B': counts.get('B', 0),
@@ -177,10 +184,13 @@ class EveningScoringEngine:
                 'volume_and_strength': {'weight': 0.20, 'raw_value': {'turnover_share_pct': turnover_share, 'volume_ratio_5d': vol_ratio, 'return_20d_pct': ret_20d}, 'score': volume_score},
             }
             total = self._weighted_score(components)
+            sector_tier, sector_tier_key = self._sector_tier(total)
             sectors.append({
                 'thscode': sector_code,
                 'name': sector_names[sector_code],
                 'score': total,
+                'tier': sector_tier,
+                'tier_key': sector_tier_key,
                 'limit_up_count': len(rows),
                 'constituent_count': constituent_count,
                 'follower_count': follower_count,
@@ -305,7 +315,8 @@ class EveningScoringEngine:
                 'tier': tier,
                 'score': total,
                 'continue_day_cnt': boards,
-                'sector_name': best_sector['name'] if best_sector else (row.get('limit_up_reason') or '未归类'),
+                'sector_code': best_sector['thscode'] if best_sector else None,
+                'sector_name': best_sector['name'] if best_sector else (row.get('limit_up_reason') or '独立热点'),
                 'risk_flags': risk_flags,
                 'components': components,
                 'morning_checks': self._candidate_morning_checks(name, boards, best_sector['name'] if best_sector else None, tier),
@@ -313,6 +324,60 @@ class EveningScoringEngine:
         tier_order = {'A': 0, 'B': 1, 'C': 2}
         candidates.sort(key=lambda item: (tier_order[item['tier']], -(item['score'] if item['score'] is not None else -1), item['thscode']))
         return candidates
+
+    @classmethod
+    def _sector_tier(cls, score):
+        if score is None:
+            return '普通热点', 'normal_hotspot'
+        for lower, label, key in cls.SECTOR_TIERS:
+            if score >= lower:
+                return label, key
+        return '偏弱观察', 'weak'
+
+    @staticmethod
+    def _build_watchlist_by_sector(sectors, candidates):
+        """按「板块分档 → 个股 A/B 档」组织明日跟踪观察池，剔除 C 类及偏弱板块。"""
+        sector_map = {item['thscode']: item for item in sectors}
+        groups = defaultdict(list)
+        meta = {}
+        for item in candidates:
+            if item['tier'] not in ('A', 'B'):
+                continue
+            sector = sector_map.get(item.get('sector_code'))
+            if sector is not None and sector.get('score') is not None and sector['score'] < 50:
+                continue
+            key = sector['thscode'] if sector else f'reason:{item["sector_name"]}'
+            if key not in meta:
+                meta[key] = {
+                    'sector_code': sector['thscode'] if sector else None,
+                    'sector_name': sector['name'] if sector else item['sector_name'],
+                    'sector_score': sector['score'] if sector else None,
+                    'sector_tier': sector['tier'] if sector else '独立热点',
+                    'sector_tier_key': sector['tier_key'] if sector else 'normal_hotspot',
+                }
+            groups[key].append({
+                'thscode': item['thscode'],
+                'name': item['name'],
+                'tier': item['tier'],
+                'score': item['score'],
+                'continue_day_cnt': item['continue_day_cnt'],
+                'risk_flags': item['risk_flags'],
+                'morning_checks': item['morning_checks'],
+            })
+        tier_order = {'A': 0, 'B': 1}
+        result = []
+        for key, stocks in groups.items():
+            stocks.sort(key=lambda s: (tier_order[s['tier']], -(s['score'] if s['score'] is not None else -1), s['thscode']))
+            entry = dict(meta[key])
+            entry['stocks'] = stocks
+            result.append(entry)
+        result.sort(key=lambda g: (
+            -(g['sector_score'] if g['sector_score'] is not None else -1),
+            -sum(1 for s in g['stocks'] if s['tier'] == 'A'),
+            -len(g['stocks']),
+            g['sector_name'],
+        ))
+        return result
 
     @staticmethod
     def _number(value):
