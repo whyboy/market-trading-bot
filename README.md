@@ -475,7 +475,7 @@ Python 使用 `subprocess` 调用 `codex exec`，通过标准输入传入保存�
 
 `opening_auction.codex` 配置项：`enabled`（默认 true）、`executable`（默认 `codex`）、`model`（空字符串使用 CLI 默认模型）、`timeout_seconds`（默认 300）。本机运行需先在同一运行用户下安装 Codex CLI 并完成 `codex login`，用 `codex login status` 检查登录。生成使用账号对应的 Codex 额度，并非本地离线推理。
 
-Docker 镜像已安装固定版本 Codex CLI，登录保存在专用 `codex-auth` 数据卷中。宿主机的安装和登录不会自动进入容器。首次使用需单独登录（不需要复制或打印凭据）：
+Docker 镜像从官方 npm Linux 发布包提取固定版本 Codex 原生 CLI，校验 SHA-512 后安装，支持 amd64/arm64，无需 Node.js 运行时。登录保存在专用 `codex-auth` 数据卷中。宿主机的安装和登录不会自动进入容器。首次使用需单独登录（不需要复制或打印凭据）：
 
 ```bash
 docker compose run --rm --entrypoint codex trading login --device-auth
