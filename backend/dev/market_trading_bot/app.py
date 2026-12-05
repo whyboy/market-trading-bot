@@ -91,6 +91,14 @@ def opening_auction_evening_summary(response: Response, day: date):
     return OpeningAuctionService(ROOT / settings['storage']['data_dir'], settings).get_evening_summary(day)
 
 
+@app.get('/api/opening-auction/sentiment-history')
+def opening_auction_sentiment_history(response: Response, limit: int = Query(60, ge=1, le=180)):
+    """返回全局市场情绪历史分数与最新仓位建议，不随单日复盘选择变化。"""
+    response.headers['Cache-Control'] = 'no-store'
+    settings = load_settings()
+    return OpeningAuctionService(ROOT / settings['storage']['data_dir'], settings).list_sentiment_history(limit=limit)
+
+
 @app.get('/api/opening-auction/day')
 def opening_auction_day(response: Response, day: date):
     """返回所选日期的竞价结果及上一交易日复盘。"""

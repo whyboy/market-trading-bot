@@ -137,6 +137,43 @@ class OpeningAuctionRepository:
                     item[field] = json.loads(item[field]) if item[field] else []
             return result
 
+    def list_sentiment_history(self, limit=60):
+        """只读提取最近已保存晚间复盘的市场情绪分数序列，按交易日升序返回。"""
+        if not self.database.exists():
+            return []
+        with closing(sqlite3.connect(f'{self.database.resolve().as_uri()}?mode=ro', uri=True)) as connection:
+            connection.row_factory = sqlite3.Row
+            rows = connection.execute(
+                "SELECT trade_date, raw_data_path FROM daily_records WHERE kind='evening_summary' "
+                "AND raw_data_path IS NOT NULL ORDER BY trade_date DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        points = []
+        for row in rows:
+            path = self.directory / row['raw_data_path']
+            if not path.exists():
+                continue
+            try:
+                content = path.read_text(encoding='utf-8').strip()
+                payload = json.loads(content) if path.suffix == '.json' else self._read_json(content)
+            except (OSError, ValueError):
+                continue
+            sentiment = ((payload or {}).get('scoring') or {}).get('market_sentiment') or {}
+            score = sentiment.get('score')
+            if not isinstance(score, (int, float)) or isinstance(score, bool):
+                continue
+            multiplier = sentiment.get('position_multiplier')
+            points.append({
+                'trade_date': row['trade_date'],
+                'score': round(float(score), 1),
+                'tier': sentiment.get('tier'),
+                'tier_key': sentiment.get('tier_key'),
+                'position_multiplier': multiplier,
+                'position_pct': int(round(float(multiplier) * 100)) if isinstance(multiplier, (int, float)) else None,
+            })
+        points.reverse()
+        return points
+
     def list_performance(self, selection_date=None):
         """读取待补齐和已保存的 T 至 T+3 开收盘价格。"""
         if not self.database.exists():

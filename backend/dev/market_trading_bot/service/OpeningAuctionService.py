@@ -249,6 +249,17 @@ class OpeningAuctionService:
         """按实际行情日期读取晚间资料；无记录也不依赖远端日历。"""
         return {'day': day.isoformat(), 'record': self.repository.get_daily_record('evening_summary', day.isoformat())}
 
+    def list_sentiment_history(self, limit=60):
+        """返回全局市场情绪历史分数、最新仓位建议及5档区间定义。"""
+        if not 1 <= limit <= 180:
+            raise ValueError('查询数量必须在1至180之间')
+        points = self.repository.list_sentiment_history(limit=limit)
+        return {
+            'latest': points[-1] if points else None,
+            'points': points,
+            'tiers': EveningScoringEngine.sentiment_tier_bands(),
+        }
+
     def get_day(self, day):
         """配对所选日期的竞价记录与上一交易日复盘，避免跨日错配。"""
         context = self.get_trading_day(day)

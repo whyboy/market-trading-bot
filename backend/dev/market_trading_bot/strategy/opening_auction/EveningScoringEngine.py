@@ -22,6 +22,24 @@ class EveningScoringEngine:
         (50, '普通热点', 'normal_hotspot'),
     )
 
+    @classmethod
+    def sentiment_tier_bands(cls):
+        """返回5档情绪区间与全局仓位乘数定义，供接口和前端共享。"""
+        bands = []
+        lower = 0
+        for upper, tier, tier_key, multiplier in cls.SENTIMENT_TIERS:
+            high = min(upper, 100)
+            bands.append({
+                'min': lower,
+                'max': high,
+                'tier': tier,
+                'tier_key': tier_key,
+                'position_multiplier': multiplier,
+                'position_pct': int(round(multiplier * 100)),
+            })
+            lower = high
+        return bands
+
     def score(self, day, summary, payload, previous_limit_up_codes=None):
         """基于确定性行情统计与扩展源计算情绪5档、概念板块结构分、单标的A/B/C评分及按板块分组的明日观察池。"""
         sources = payload.get('sources', {}) if isinstance(payload, dict) else {}
