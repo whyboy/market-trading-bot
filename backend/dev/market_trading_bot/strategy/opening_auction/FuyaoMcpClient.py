@@ -1,5 +1,6 @@
 """只读同花顺 MCP 数据适配器，凭据仅来自环境变量。"""
 import asyncio
+import copy
 import json
 import logging
 import os
@@ -381,12 +382,15 @@ class FuyaoMcpClient:
                 async with streamable_http_client(endpoint or self.endpoint, http_client=http) as (read, write, _):
                     async with ClientSession(read, write, read_timeout_seconds=timedelta(seconds=20)) as session:
                         await session.initialize()
-                        tools = {tool.name for tool in (await session.list_tools()).tools}
+                        tools = {tool.name: tool for tool in (await session.list_tools()).tools}
 
                         async def call(name, arguments):
                             if name not in tools:
                                 raise RuntimeError('所需 MCP 工具尚未上线')
-                            response = await session.call_tool(name, arguments)
+                            if name == 'get_a_share_index_prices_historical':
+                                response = await self._call_index_history(session, name, arguments, tools[name].outputSchema)
+                            else:
+                                response = await session.call_tool(name, arguments)
                             envelope = response.structuredContent
                             if envelope is None:
                                 for part in response.content:
@@ -402,6 +406,31 @@ class FuyaoMcpClient:
                             return {'tool': name, 'arguments': arguments, 'request_id': envelope.get('request_id'), 'data': data}
 
                         return await operation(call)
+
+    @staticmethod
+    async def _call_index_history(session, name, arguments, output_schema):
+        """兼容指数接口 adjust=null；其余输出字段仍按服务端契约校验。"""
+        import jsonschema
+        from mcp import types
+        from referencing import Registry
+
+        response = await session.send_request(types.ClientRequest(types.CallToolRequest(
+            params=types.CallToolRequestParams(name=name, arguments=arguments))), types.CallToolResult)
+        if response.isError:
+            return response
+        if not isinstance(response.structuredContent, dict) or not isinstance(output_schema, dict):
+            raise RuntimeError('指数日线缺少结构化响应或输出契约')
+        schema = copy.deepcopy(output_schema)
+        adjust = schema.get('properties', {}).get('data', {}).get('properties', {}).get('adjust')
+        if isinstance(adjust, dict) and adjust.get('type') == 'string':
+            adjust['type'] = ['string', 'null']
+        try:
+            jsonschema.Draft202012Validator(schema, registry=Registry()).validate(
+                response.structuredContent)
+        except jsonschema.ValidationError as exc:
+            LOGGER.warning('指数日线响应契约校验失败: field=%s', '.'.join(map(str, exc.absolute_path)))
+            raise RuntimeError('指数日线响应字段格式错误') from None
+        return response
 
     @staticmethod
     def _validate_pool(pages):
