@@ -174,15 +174,24 @@ class FuyaoMcpClient:
                 result['collection_warnings'].append('候选股换手率补充失败')
         return result
 
+    snapshot_concurrency = 5
+
     async def _collect_market_snapshot(self, call):
         first = await call('get_a_share_prices_snapshot', {'limit': 100, 'offset': 0})
         total = first['data'].get('total')
         if not isinstance(total, int) or not 0 <= total <= 20000:
             raise RuntimeError('全市场快照总数无效')
-        pages = [first]
-        for offset in range(100, total, 100):
-            pages.append(await call('get_a_share_prices_snapshot', {'limit': 100, 'offset': offset}))
-        return {'pages': pages}
+        offsets = list(range(100, total, 100))
+        if not offsets:
+            return {'pages': [first]}
+        semaphore = asyncio.Semaphore(self.snapshot_concurrency)
+
+        async def fetch_page(offset):
+            async with semaphore:
+                return await call('get_a_share_prices_snapshot', {'limit': 100, 'offset': offset})
+
+        rest = await asyncio.gather(*(fetch_page(offset) for offset in offsets))
+        return {'pages': [first, *rest]}
 
     async def _collect_index_history(self, call, symbol, day):
         return await call('get_a_share_index_prices_historical', {
