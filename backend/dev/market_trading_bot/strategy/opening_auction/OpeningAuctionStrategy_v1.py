@@ -13,7 +13,7 @@ class OpeningAuctionStrategy_v1:
 
     strategy_id = 'v1'
     strategy_name = '涨停接力'
-    version = 'v1-relay-1.0'
+    version = 'v1.0'
 
     def watch_symbols(self, previous_evening_payload):
         """从上一交易日晚间评分提取 A/B 类涨停观察标的。"""

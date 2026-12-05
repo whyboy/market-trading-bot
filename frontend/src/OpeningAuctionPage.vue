@@ -78,8 +78,8 @@ const DEFAULT_SENTIMENT_TIERS: SentimentTierBand[] = [
   { min: 90, max: 100, tier: '过热', tier_key: 'overheated', position_multiplier: 0.3, position_pct: 30 },
 ]
 const DEFAULT_STRATEGY_CURVES: StrategyCurve[] = [
-  { strategy_id: 'v1', strategy_name: '涨停接力', version: 'v1-relay-1.0', settlement_rule: 'T日开盘买入 → T+1日收盘卖出（等权复利）', trade_count: 0, win_rate_pct: null, avg_return_pct: null, cum_return_pct: null, points: [] },
-  { strategy_id: 'v2', strategy_name: '主线板块扫竞价', version: 'v2-sector-scan-1.0', settlement_rule: 'T日开盘买入 → T+1日收盘卖出（等权复利）', trade_count: 0, win_rate_pct: null, avg_return_pct: null, cum_return_pct: null, points: [] },
+  { strategy_id: 'v1', strategy_name: '涨停接力', version: 'v1.0', settlement_rule: 'T日开盘买入 → T+1日收盘卖出（等权复利）', trade_count: 0, win_rate_pct: null, avg_return_pct: null, cum_return_pct: null, points: [] },
+  { strategy_id: 'v2', strategy_name: '主线板块扫竞价', version: 'v2.0', settlement_rule: 'T日开盘买入 → T+1日收盘卖出（等权复利）', trade_count: 0, win_rate_pct: null, avg_return_pct: null, cum_return_pct: null, points: [] },
 ]
 const TIER_BAND_FILLS: Record<string, string> = {
   freezing: '#e8eef6',

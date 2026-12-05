@@ -14,7 +14,7 @@ class OpeningAuctionStrategy_v2:
 
     strategy_id = 'v2'
     strategy_name = '主线板块扫竞价'
-    version = 'v2-sector-scan-1.0'
+    version = 'v2.0'
 
     def watch_symbols(self, previous_evening_payload):
         """从上一交易日晚间评分提取高分主线板块的龙头代码与预过滤成分股代码。"""
