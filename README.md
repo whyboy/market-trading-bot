@@ -97,7 +97,7 @@ market-trading-bot/
 │   │       │       ├── CodexEveningReport.py
 │   │       │       └── prompt/
 │   │       │           ├── opening-auction-prompt.md
-│   │       │           └── evening-summary-prompt.txt
+│   │       │           └── evening-summary-prompt.md
 │   │       ├── repository/                # 数据库访问
 │   │       │   ├── AccountRepository.py
 │   │       │   ├── DailyResultsRepository.py
