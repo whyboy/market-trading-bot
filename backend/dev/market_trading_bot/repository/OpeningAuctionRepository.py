@@ -29,7 +29,7 @@ class OpeningAuctionRepository:
                     return None
                 connection.execute("UPDATE daily_records SET status='running', reason='', started_at=?, finished_at=NULL WHERE id=?", (started_at, row['id']))
                 return row['id']
-            return connection.execute("INSERT INTO daily_records(kind,trade_date,archive_day,status,started_at) VALUES (?,?,?,'running',?)", (kind, day, day, started_at)).lastrowid
+            return connection.execute("INSERT INTO daily_records(kind,trade_date,status,started_at) VALUES (?,?,'running',?)", (kind, day, started_at)).lastrowid
 
     def save_raw_data(self, record_id, payload, captured_at):
         """分析前先落盘原始数据，失败时仍保留已采集资料。"""
@@ -168,7 +168,7 @@ class OpeningAuctionRepository:
         connection.row_factory = sqlite3.Row
         connection.executescript('''CREATE TABLE IF NOT EXISTS daily_records (
             id INTEGER PRIMARY KEY, kind TEXT NOT NULL, trade_date TEXT NOT NULL,
-            archive_day TEXT NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
             started_at TEXT NOT NULL, finished_at TEXT, source_evening_summary_id INTEGER,
             raw_data_path TEXT, analysis_path TEXT, watch_symbols TEXT, selected_stocks TEXT,
             UNIQUE(kind, trade_date));
@@ -235,15 +235,9 @@ class OpeningAuctionRepository:
         if item['raw_data_path']:
             path = self.directory / item['raw_data_path']
             if path.exists():
-                content = path.read_text(encoding='utf-8')
-                if path.suffix == '.json':
-                    item['raw_markdown'] = content.strip()
-                    item['payload'] = json.loads(content)
-                else:
-                    section = re.search(rf'<!-- {item["kind"]}:start -->(.*?)<!-- {item["kind"]}:end -->', content, re.S)
-                    text = section.group(1).strip() if section else content.strip()
-                    item['raw_markdown'] = text
-                    item['payload'] = self._read_json(text)
+                content = path.read_text(encoding='utf-8').strip()
+                item['raw_markdown'] = content
+                item['payload'] = json.loads(content) if path.suffix == '.json' else self._read_json(content)
         if item['analysis_path']:
             path = self.directory / item['analysis_path']
             if path.exists():

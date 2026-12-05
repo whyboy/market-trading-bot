@@ -249,8 +249,7 @@ class OpeningAuctionService:
                 raise ValueError('没有可分析的目标交易日行情')
             result = self.reporter.generate(record['raw_markdown'], day)
             # 决策字段始终由程序设置，模型不能生成观察池或修改统计。
-            result.update(watch_symbols=[], selected_stocks=[], report_only=True,
-                          market_summary=summary, rules_version=self.rules.version)
+            result.update(watch_symbols=[], selected_stocks=[], report_only=True, rules_version=self.rules.version)
             self._finish(record_id, 'success', result=result)
         except FileNotFoundError as exc:
             LOGGER.warning('晚间报告跳过(缺少执行环境或文件): day=%s filename=%s', day, exc.filename)

@@ -55,7 +55,7 @@ PY
 
 | 适配器方法 | 实际使用的 MCP 工具 |
 |---|---|
-| `collect_evening_summary(day)` | `get_a_share_special_data_limit_up_pool`、`get_a_share_special_data_limit_down_pool`、`get_a_share_special_data_limit_break_pool`、`get_a_share_special_data_limit_up_ladder` |
+| `collect_evening_summary(day)` | `get_a_share_special_data_limit_up_pool`、`get_a_share_special_data_limit_down_pool`、`get_a_share_special_data_limit_break_pool` |
 | `collect_market_snapshot()` | `get_a_share_prices_snapshot`，完整分页快照 |
 | `collect_index_history(symbol, day)` | `get_a_share_index_prices_historical`，最近 40 个自然日日线 |
 | `collect_opening_auction(day, symbols)` | `get_a_share_auction_snapshot` |

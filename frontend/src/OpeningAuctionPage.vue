@@ -9,7 +9,7 @@ type Facts = {
   themes: { name: string; limit_up_count: number; share_pct: number }[]
   ladder: { boards: number; count: number }[]; warnings: string[]; unavailable: string[]
 }
-type DailyRecord = { status: string; reason: string; trade_date: string; archive_day: string; finished_at: string | null; payload?: { market_summary?: Facts } | null; result: { summary?: string; sections?: { title: string; text: string }[] } | null; raw_markdown?: string | null; analysis_markdown?: string | null }
+type DailyRecord = { status: string; reason: string; trade_date: string; finished_at: string | null; payload?: { market_summary?: Facts } | null; result: { summary?: string; sections?: { title: string; text: string }[] } | null; raw_markdown?: string | null; analysis_markdown?: string | null }
 type Pair = { evening_summary_day: string; opening_auction: DailyRecord | null; evening_summary: DailyRecord | null }
 const beijingDay = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
 const today = ref(beijingDay()), day = ref(today.value), mode = ref<'evening' | 'auction'>('evening')

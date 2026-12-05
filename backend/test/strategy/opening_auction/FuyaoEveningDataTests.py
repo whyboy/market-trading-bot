@@ -43,7 +43,7 @@ class FuyaoEveningDataTests(unittest.TestCase):
             if endpoint == FuyaoMcpClient.index_endpoint:
                 raise RuntimeError('private index error')
             async def call(name, arguments):
-                if name.endswith('limit_down_pool') or name.endswith('limit_up_ladder') or name == 'get_a_share_prices_snapshot':
+                if name.endswith('limit_down_pool') or name == 'get_a_share_prices_snapshot':
                     raise RuntimeError('private diagnostic')
                 return {'tool': name, 'arguments': arguments, 'data': {'item': [], 'pagination': {'pages': 0, 'total': 0}}}
             return await operation(call)
@@ -54,5 +54,5 @@ class FuyaoEveningDataTests(unittest.TestCase):
         self.assertIn('limit_up_pool', result['sources'])
         self.assertIn('limit_break_pool', result['sources'])
         self.assertNotIn('limit_down_pool', result['sources'])
-        self.assertEqual(len(result['collection_warnings']), 6)
+        self.assertEqual(len(result['collection_warnings']), 5)
         self.assertNotIn('private', str(result))

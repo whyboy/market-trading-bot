@@ -294,7 +294,6 @@ class OpeningAuctionTests(unittest.TestCase):
         self.service.run_stage('evening_summary')
         row = self.service.repository.get_daily_record('evening_summary', '2026-12-04')
         self.assertEqual(row['status'], 'analysis_failed')
-        self.assertEqual(row['archive_day'], '2026-12-04')
         self.assertIsNotNone(row['payload'])
         self.assertIsNone(row['analysis_path'])
         self.assertTrue((self.root / 'opening_auction/2026-12-04/2026-12-04_evening_facts.md').exists())

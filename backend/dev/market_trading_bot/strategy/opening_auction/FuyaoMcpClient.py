@@ -20,7 +20,7 @@ class FuyaoMcpClient:
         return bool(os.environ.get('HITHINK_FINANCE_API_KEY', '').strip())
 
     def collect_evening_summary(self, day):
-        """采集指定交易日的涨跌停/炸板池、连板天梯、全市场快照及主要指数日线。"""
+        """采集指定交易日的涨跌停/炸板池、全市场快照及主要指数日线。"""
         async def collect_a_share(call):
             date_ms = int(datetime.combine(day, time(), SHANGHAI).timestamp() * 1000)
             result = {'trade_date': day.isoformat(), 'sources': {}, 'scope': '同花顺原始股票池口径', 'collection_warnings': []}
@@ -40,11 +40,6 @@ class FuyaoMcpClient:
                 except Exception as exc:
                     LOGGER.warning('晚间股票池采集失败: day=%s pool=%s error_type=%s', day.isoformat(), pool, type(exc).__name__)
                     result['collection_warnings'].append(f'{pool} 采集失败或分页不完整')
-            try:
-                result['sources']['ladder'] = await call('get_a_share_special_data_limit_up_ladder', {})
-            except Exception as exc:
-                LOGGER.warning('晚间连板天梯采集失败: day=%s error_type=%s', day.isoformat(), type(exc).__name__)
-                result['collection_warnings'].append('连板天梯采集失败，使用有效涨停池统计当日梯队')
             try:
                 result['sources']['market_snapshot'] = await self._collect_market_snapshot(call)
             except Exception as exc:
