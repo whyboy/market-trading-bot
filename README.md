@@ -499,8 +499,8 @@ docker compose exec trading codex login status
 
 ```bash
 # 本机
-PYTHONPATH=backend/dev python -m market_trading_bot.strategy.opening_auction.regenerate_evening_summary 2026-12-04
+PYTHONPATH=backend/dev python -m market_trading_bot.strategy.opening_auction.generate_evening_report 2026-12-04
 
 # Docker：容器已配置 Codex CLI 和登录后
-docker compose exec trading python -m market_trading_bot.strategy.opening_auction.regenerate_evening_summary 2026-12-04
+docker compose exec trading python -m market_trading_bot.strategy.opening_auction.generate_evening_report 2026-12-04
 ```

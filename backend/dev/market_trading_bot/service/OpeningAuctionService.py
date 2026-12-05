@@ -142,8 +142,8 @@ class OpeningAuctionService:
             LOGGER.warning('集合竞价阶段执行失败: kind=%s day=%s error_type=%s', kind, day.isoformat(), type(exc).__name__)
             self._finish(record_id, 'failed', '日历、数据采集或规则执行失败；未产生有效结果', payload, source=source_id)
 
-    def regenerate_evening_summary(self, day):
-        """供本机维护命令重试已有摘要；不重新请求 MCP 或覆盖成功报告。"""
+    def generate_evening_report(self, day):
+        """基于已落盘事实摘要生成晚间报告；不重新请求 MCP 或覆盖成功报告。"""
         record_id = self.repository.restart_evening_analysis(day.isoformat(), self.now().isoformat())
         if record_id is None:
             raise ValueError('记录不存在、正在执行、已成功或没有可重试摘要')

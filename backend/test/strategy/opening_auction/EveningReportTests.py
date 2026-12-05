@@ -61,12 +61,12 @@ class EveningReportTests(unittest.TestCase):
         self.assertIsNone(row['analysis_path'])
         self.assertEqual(row['payload']['market_summary']['sentiment']['limit_up_count'], 3)
         self.reporter.generate.side_effect = None
-        row = self.service.regenerate_evening_summary(date(2026, 12, 4))
+        row = self.service.generate_evening_report(date(2026, 12, 4))
         self.assertEqual(row['status'], 'success')
         self.provider.collect_evening_summary.assert_called_once()
         self.assertEqual(len(self.service.repository.list_daily_records()), 1)
         with self.assertRaises(ValueError):
-            self.service.regenerate_evening_summary(date(2026, 12, 4))
+            self.service.generate_evening_report(date(2026, 12, 4))
 
     def test_interrupted_record_with_saved_facts_can_be_regenerated(self):
         record_id = self.service.repository.create_daily_record('evening_summary', '2026-12-04', self.current.isoformat())
@@ -74,7 +74,7 @@ class EveningReportTests(unittest.TestCase):
             {'indices': [{'close': 102}], 'sentiment': {'limit_up_count': 3}}, self.current.isoformat())
         self.service.repository.interrupt_running(self.current.isoformat())
         self.assertEqual(self.service.get_evening_summary(date(2026, 12, 4))['record']['status'], 'interrupted')
-        row = self.service.regenerate_evening_summary(date(2026, 12, 4))
+        row = self.service.generate_evening_report(date(2026, 12, 4))
         self.assertEqual(row['status'], 'success')
         self.provider.collect_evening_summary.assert_not_called()
 

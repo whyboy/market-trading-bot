@@ -1,4 +1,4 @@
-"""重试已有行情摘要的晚间报告：python -m ...regenerate_evening_summary YYYY-MM-DD。"""
+"""基于已落盘事实摘要生成晚间报告：python -m ...generate_evening_report YYYY-MM-DD。"""
 import argparse
 import json
 from datetime import date
@@ -13,7 +13,7 @@ def main():
     root = Path(__file__).resolve().parents[2]
     settings = json.loads((root / 'config/global.json').read_text(encoding='utf-8'))
     service = OpeningAuctionService(root.parent / settings['storage']['data_dir'], settings)
-    record = service.regenerate_evening_summary(args.day)
+    record = service.generate_evening_report(args.day)
     print(json.dumps({'trade_date': record['trade_date'], 'status': record['status'], 'reason': record['reason']}, ensure_ascii=False))
     return 0 if record['status'] == 'success' else 1
 
