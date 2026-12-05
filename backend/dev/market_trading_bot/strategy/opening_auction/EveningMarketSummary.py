@@ -41,8 +41,7 @@ class EveningMarketSummary:
                     ('thscode', 'name', 'continue_day_cnt', 'limit_up_reason', 'limit_up_time', 'open_times', 'seal_money')}
                     for row in sorted(up or [], key=lambda row: row['thscode'])],
                 'warnings': list(dict.fromkeys(warnings)),
-                'unavailable': ['昨日涨停溢价', '情绪五档与仓位乘数', '题材生命周期与催化强度',
-                                '单标的评分', '新闻与事件历史'],
+                'unavailable': ['新闻快讯与噪音过滤', '本地历史事件库与题材生命周期', '早盘竞价自动证伪执行'],
                 'definitions': {'break_rate_pct': '炸板池家数 / 涨停池与炸板池去重并集家数 × 100%；空分母不计算',
                                 'themes': '按涨停原因原文分组，占比以涨停池为分母；并非已确认的题材主线或资金流',
                                 'breadth': '同日完整 A 股快照中有效成交且涨跌幅有效的标的；成交额为这些标的之和（元）',

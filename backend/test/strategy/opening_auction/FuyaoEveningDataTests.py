@@ -45,12 +45,14 @@ class FuyaoEveningDataTests(unittest.TestCase):
             async def call(name, arguments):
                 if name.endswith('limit_down_pool') or name == 'get_a_share_prices_snapshot':
                     raise RuntimeError('private diagnostic')
+                if name == 'get_a_share_special_data_abnormal_monitor_list':
+                    return {'tool': name, 'arguments': arguments, 'data': {'item': [], 'pagination': {'page': 1, 'has_next': False}}}
                 return {'tool': name, 'arguments': arguments, 'data': {'item': [], 'pagination': {'pages': 0, 'total': 0}}}
             return await operation(call)
         client = FuyaoMcpClient()
         with patch.object(client, '_with_session', session):
             result = client.collect_evening_summary(date(2026, 12, 4))
-        self.assertEqual(sessions, [(None, 300), (FuyaoMcpClient.index_endpoint, 120)])
+        self.assertEqual(sessions, [(None, 360), (FuyaoMcpClient.index_endpoint, 180)])
         self.assertIn('limit_up_pool', result['sources'])
         self.assertIn('limit_break_pool', result['sources'])
         self.assertNotIn('limit_down_pool', result['sources'])

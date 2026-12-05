@@ -161,3 +161,44 @@ class HttpMarket:
         rows = data['data'][code]['qfqday']
         return [{'date': row[0], 'open': float(row[1]), 'close': float(row[2]),
                  'high': float(row[3]), 'low': float(row[4])} for row in rows]
+
+    def get_a_share_turnover_rates(self, symbols, day):
+        """批量读取指定交易日 A 股换手率(%)与流通市值(亿元)，仅保留日期匹配的报价。"""
+        mapping = {}
+        for symbol in symbols:
+            match = re.fullmatch(r'(\d{6})\.(SH|SZ|BJ)', symbol)
+            if match:
+                mapping[match.group(2).lower() + match.group(1)] = symbol
+        if not mapping:
+            return {}
+        result = {}
+        keys = list(mapping)
+        for offset in range(0, len(keys), 60):
+            batch = keys[offset:offset + 60]
+            response = requests.get('https://qt.gtimg.cn/q=' + ','.join(batch), timeout=self.timeout)
+            response.raise_for_status()
+            response.encoding = 'gbk'
+            for line in response.text.splitlines():
+                match = re.fullmatch(r'\s*v_((?:sh|sz|bj)\d{6})="([^"]*)";\s*', line)
+                if not match:
+                    continue
+                code, payload = match.groups()
+                if code not in mapping:
+                    continue
+                fields = payload.split('~')
+                if len(fields) <= 44 or not fields[30] or not fields[38]:
+                    continue
+                try:
+                    quoted_at = datetime.strptime(fields[30], '%Y%m%d%H%M%S').replace(tzinfo=SHANGHAI)
+                    if quoted_at.date() != day:
+                        continue
+                    turnover_rate = float(fields[38])
+                    float_cap = float(fields[44]) if fields[44] else None
+                except ValueError:
+                    continue
+                if turnover_rate >= 0:
+                    result[mapping[code]] = {
+                        'turnover_rate_pct': round(turnover_rate, 2),
+                        'float_market_cap_yi': round(float_cap, 2) if float_cap is not None and float_cap > 0 else None,
+                    }
+        return result

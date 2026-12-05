@@ -354,3 +354,38 @@ class OpeningAuctionTests(unittest.TestCase):
             finally:
                 scheduler.stop()
         self.assertLess(events.index('calendar'), events.index('evening_summary_recovery'))
+
+    def test_sentiment_history_api_returns_chronological_points_and_tier_bands(self):
+        settings = {'storage': {'data_dir': 'data'}, 'market': {}}
+        with patch.object(app_module, 'ROOT', self.root), patch.object(app_module, 'load_settings', return_value=settings):
+            client = TestClient(app_module.app)
+            try:
+                empty = client.get('/api/opening-auction/sentiment-history').json()
+                self.assertIsNone(empty['latest'])
+                self.assertEqual(empty['points'], [])
+                self.assertEqual([item['tier'] for item in empty['tiers']], ['冰点', '修复', '正常', '高潮', '过热'])
+                self.assertEqual([item['position_pct'] for item in empty['tiers']], [20, 60, 100, 60, 30])
+                self.assertFalse((self.root / 'data').exists())
+
+                repository = OpeningAuctionRepository(self.root / 'data')
+                samples = [
+                    ('2026-12-02', {'scoring': {'market_sentiment': {'score': 16.4, 'tier': '冰点', 'tier_key': 'freezing', 'position_multiplier': 0.2}}}),
+                    ('2026-12-03', {'sources': {}}),
+                    ('2026-12-04', {'scoring': {'market_sentiment': {'score': 62.5, 'tier': '正常', 'tier_key': 'normal', 'position_multiplier': 1.0}}}),
+                ]
+                for day_str, payload in samples:
+                    record_id = repository.create_daily_record('evening_summary', day_str, self.current.isoformat())
+                    repository.update_daily_record(
+                        record_id=record_id, status='success', reason='',
+                        finished_at=self.current.isoformat(), payload=payload,
+                    )
+
+                history = client.get('/api/opening-auction/sentiment-history?limit=30').json()
+                self.assertEqual([p['trade_date'] for p in history['points']], ['2026-12-02', '2026-12-04'])
+                self.assertEqual(history['points'][0]['position_pct'], 20)
+                self.assertEqual(history['latest']['trade_date'], '2026-12-04')
+                self.assertEqual(history['latest']['tier'], '正常')
+                self.assertEqual(history['latest']['position_pct'], 100)
+                self.assertEqual(client.get('/api/opening-auction/sentiment-history?limit=181').status_code, 422)
+            finally:
+                client.close()

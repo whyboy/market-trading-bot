@@ -7,6 +7,7 @@ from market_trading_bot.market.MarketProvider import MarketProvider, SHANGHAI
 from market_trading_bot.repository.OpeningAuctionRepository import OpeningAuctionRepository
 from market_trading_bot.strategy.opening_auction.CodexEveningReport import CodexEveningReport
 from market_trading_bot.strategy.opening_auction.EveningMarketSummary import EveningMarketSummary
+from market_trading_bot.strategy.opening_auction.EveningScoringEngine import EveningScoringEngine
 from market_trading_bot.strategy.opening_auction.FuyaoMcpClient import FuyaoMcpClient
 from market_trading_bot.strategy.opening_auction.OpeningAuctionStrategy import OpeningAuctionStrategy
 
@@ -114,10 +115,14 @@ class OpeningAuctionService:
                 if not self.provider.is_configured():
                     self._finish(record_id, 'missing_configuration', '未配置同花顺 API Key')
                     return
+                previous_day = context['previous_trading_day'].isoformat()
+                previous_record = self.repository.get_daily_record('evening_summary', previous_day)
+                previous_limit_up_codes = self._extract_limit_up_codes(previous_record)
                 payload = self.provider.collect_evening_summary(day)
-                summary = EveningMarketSummary().build(
-                    day.isoformat(), payload, previous_day=context['previous_trading_day'].isoformat())
-                self.repository.save_evening_data(record_id, payload, summary, self.now().isoformat())
+                summary = EveningMarketSummary().build(day.isoformat(), payload, previous_day=previous_day)
+                scoring = EveningScoringEngine().score(
+                    day.isoformat(), summary, payload, previous_limit_up_codes=previous_limit_up_codes)
+                self.repository.save_evening_data(record_id, payload, summary, self.now().isoformat(), scoring=scoring)
                 self._generate_evening_report(record_id, day.isoformat())
                 return
             else:
@@ -244,6 +249,17 @@ class OpeningAuctionService:
         """按实际行情日期读取晚间资料；无记录也不依赖远端日历。"""
         return {'day': day.isoformat(), 'record': self.repository.get_daily_record('evening_summary', day.isoformat())}
 
+    def list_sentiment_history(self, limit=60):
+        """返回全局市场情绪历史分数、最新仓位建议及5档区间定义。"""
+        if not 1 <= limit <= 180:
+            raise ValueError('查询数量必须在1至180之间')
+        points = self.repository.list_sentiment_history(limit=limit)
+        return {
+            'latest': points[-1] if points else None,
+            'points': points,
+            'tiers': EveningScoringEngine.sentiment_tier_bands(),
+        }
+
     def get_day(self, day):
         """配对所选日期的竞价记录与上一交易日复盘，避免跨日错配。"""
         context = self.get_trading_day(day)
@@ -281,6 +297,15 @@ class OpeningAuctionService:
         self.repository.update_daily_record(
             record_id=record_id, status=status, reason=reason, finished_at=self.now().isoformat(),
             payload=payload, result=result, source_evening_summary_id=source)
+
+    @staticmethod
+    def _extract_limit_up_codes(record):
+        """从上一交易日晚间摘要提取涨停股票代码，用于计算昨日涨停溢价。"""
+        if not isinstance(record, dict):
+            return None
+        stocks = ((record.get('payload') or {}).get('market_summary') or {}).get('stocks') or []
+        codes = [row['thscode'] for row in stocks if isinstance(row, dict) and row.get('thscode')]
+        return codes or None
 
     @staticmethod
     def _validate_symbols(value):

@@ -12,7 +12,7 @@ LOGGER = logging.getLogger(__name__)
 
 
 class CodexEveningReport:
-    version = 'codex-evening-v1'
+    version = 'codex-evening-v2'
 
     def __init__(self, config=None):
         self.config = config or {}
@@ -21,10 +21,10 @@ class CodexEveningReport:
         """只接收摘要文本；在临时目录运行，输出由 Python 校验和落盘。"""
         if not raw_markdown.strip() or len(raw_markdown.encode('utf-8')) > 300_000:
             raise ValueError('摘要为空或超过报告输入上限')
-        prompt = (Path(__file__).with_name('evening-summary-prompt.txt').read_text(encoding='utf-8')
+        prompt = ((Path(__file__).with_name('prompt') / 'evening-summary-prompt.md').read_text(encoding='utf-8')
                   + f'\n数据日期：{day}\n<market_facts>\n{raw_markdown}\n</market_facts>')
         schema = {'type': 'object', 'additionalProperties': False, 'required': ['sections'], 'properties': {
-            'sections': {'type': 'array', 'minItems': 5, 'maxItems': 5, 'items': {
+            'sections': {'type': 'array', 'minItems': 6, 'maxItems': 6, 'items': {
                 'type': 'object', 'additionalProperties': False, 'required': ['title', 'text'],
                 'properties': {'title': {'type': 'string'}, 'text': {'type': 'string'}}}}}}
         timeout = int(self.config.get('timeout_seconds', 300))
@@ -61,7 +61,7 @@ class CodexEveningReport:
                 LOGGER.warning('Codex 晚间报告输出超限: day=%s size=%s', day, output_path.stat().st_size)
                 raise ValueError('Codex 报告超过输出上限')
             result = json.loads(output_path.read_text(encoding='utf-8'))
-        expected = ['大盘概览', '市场情绪', '题材与梯队', '风险与缺失数据', '次日待验证假设']
+        expected = ['大盘概览', '市场情绪', '题材与梯队', '明日跟踪观察池', '风险与缺失数据', '次日待验证假设']
         sections = result.get('sections')
         if (not isinstance(sections, list) or len(sections) != len(expected) or
                 [section.get('title') for section in sections if isinstance(section, dict)] != expected or

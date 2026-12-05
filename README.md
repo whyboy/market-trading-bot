@@ -92,7 +92,12 @@ market-trading-bot/
 │   │       │   └── opening_auction/
 │   │       │       ├── OpeningAuctionStrategy.py
 │   │       │       ├── FuyaoMcpClient.py
-│   │       │       └── opening-auction-prompt.md
+│   │       │       ├── EveningMarketSummary.py
+│   │       │       ├── EveningScoringEngine.py
+│   │       │       ├── CodexEveningReport.py
+│   │       │       └── prompt/
+│   │       │           ├── opening-auction-prompt.md
+│   │       │           └── evening-summary-prompt.md
 │   │       ├── repository/                # 数据库访问
 │   │       │   ├── AccountRepository.py
 │   │       │   ├── DailyResultsRepository.py
@@ -433,18 +438,32 @@ npm run build --prefix frontend
 
 ## 开盘集合竞价策略
 
-策略分为晚间复盘和早晨选股两个阶段，均使用北京时间：
+策略按交易日闭环运行（均使用北京时间），当前以**晚间量化复盘 + 次日观察跟踪**为主（仅输出报告与观察池，不触发自动下单），整体分为 5 步：
 
-- **交易日晚上 23:00**：采集当日行情，由 Python 统计并保存事实摘要，再调用本机 Codex CLI 生成晚间观察报告。
-- **下一交易日早晨 09:25**：结合上一交易日的复盘结果和开盘集合竞价数据进行选股；竞价数据只在 09:25 至 09:30 的窗口内采集，周末及节假日跳过。
+1. **采集盘后行情数据（交易日 23:00）**
+   - 从**同花顺金融数据 MCP**采集当日全市场数据，包括：主要指数日线、全市场涨跌与成交快照、涨停/跌停/炸板池、涨停连板统计、热股榜、龙虎榜、重点/严重异动监控、个股异动原因、同花顺概念板块归属与成分股、板块及候选股近 20–60 日历史日线，并补齐候选股换手率。
+   - 按实际交易日落盘归档，作为后续评分与复盘的唯一事实来源。
 
-数据来源为**同花顺金融数据 MCP**：晚间采集涨停池、跌停池、炸板池、全市场快照和主要指数日线；早晨竞价采集仍需后续确定性选股规则提供观察标的。接入方式及可用功能见 [MCP 使用说明](backend/dev/market_trading_bot/strategy/opening_auction/opening-auction-prompt.md)。
+2. **规则量化评分与分层筛选**
+   - 基于步骤 1 存储的数据，按固定规则完成三层量化打分（不依赖主观猜测，缺失数据不补零）：
+     - **市场情绪与仓位总闸门（0–100 分）**：综合涨停家数、炸板率、昨日涨停溢价、连板高度与大盘强弱，划分 5 档情绪并给出全局仓位建议（`0–20 冰点 20%`、`20–45 修复 60%`、`45–75 正常 100%`、`75–90 高潮 60%`、`90–100 过热 30%`）。
+     - **概念板块结构质量（0–100 分）**：从梯队完整度、涨停与跟风强度、龙头辨识度、量能占比评估板块强度，划分 4 档（`顶级主线` / `优质支线` / `普通热点` / `偏弱观察`）。
+     - **涨停池单标的打分（0–100 分）**：按封板质量、连板位置、换手量能、催化绑定（概念板块 + 异动原因，新闻事件库后续接入）、筹码股性打分，并执行硬风控（ST / 未开板新股 / 严重异动直接排除，重点监控降级），输出 **A 类优先 / B 类观察 / C 类排除**。
+   - 自动组装两层**「明日跟踪观察池」**：外层按 `≥50` 分概念板块排序，内层仅保留各板块下的 A / B 类标的及次日早盘验证要点。
 
-晚间报告包含大盘概览、市场情绪、题材与梯队、风险与缺失数据、次日待验证假设。统计和指标口径由 Python 固定，Codex 只解释事实，不生成评分、仓位或选股名单。题材仅按涨停原因原文分组，不等同于已确认主线。新闻、事件历史、五维评分和竞价验证规则待后续实现；报告标记为 `report_only`，不会触发早晨选股或自动交易。
+3. **AI 解读并生成晚间观察报告**
+   - 将步骤 1–2 的事实摘要与量化评分交给 Codex 解读，固定输出 6 段结构化报告：**大盘概览、市场情绪、题材与梯队、明日跟踪观察池、风险与缺失数据、次日待验证假设**。
+   - AI 仅负责归纳和解释，无权改动任何统计数字、评分或档位。
 
-访问 `/opening-auction` 默认查看所选行情日期的晚间统计和报告，可切换至“次日竞价配对”查看该日竞价与上一交易日晚间资料。`/api/opening-auction/evening-summary?day=YYYY-MM-DD` 按实际数据日期只读查询，不依赖远端日历；没有记录时返回 `record: null`。数据源密钥通过环境变量 `HITHINK_FINANCE_API_KEY` 配置，调度时间位于 `config/global.json` 的 `opening_auction` 配置项。
+4. **前端可视化展示（`/opening-auction`）**
+   - **全局情绪走势与仓位建议**：位于页面顶部，以时间为横轴、情绪分为纵轴展示历史走势，并醒目提示当前档位与建议仓位（不随下方复盘日期切换而变化）。
+   - **单日复盘详情**：支持按交易日查看大盘概览、明日跟踪观察池（按板块分组）、概念板块质量榜、A/B/C 候选池明细与晚间观察报告，也可切换至“次日竞价配对”。
 
-集合竞价阶段标识统一为 `evening_summary`（晚间复盘）和 `opening_auction`（早晨竞价）；时间配置为 `evening_summary_time`、`opening_auction_time`、`opening_auction_deadline`，默认分别为23:00、09:25、09:30。记录详情路径为 `/api/opening-auction/daily-records/{kind}/{day}`，其中 `kind` 使用上述阶段标识，数据库文件为 `opening_auction/opening_auction.sqlite3`。
+5. **次日早盘验证与 T+3 表现跟踪**
+   - **T 至 T+3 跟踪**：对每日产出的 A / B 类标的自动建立跟踪记录，收盘后（15:15）自动补齐后续 3 个交易日的开盘价与收盘价，用于检验评分有效性。
+   - **次日 09:25 早盘竞价（下一阶段）**：待新闻事件库与早盘竞价筛选规则接入后，在 09:25–09:30 窗口结合竞价强弱完成最终选股。
+
+> 配置与接口说明：数据源密钥通过环境变量 `HITHINK_FINANCE_API_KEY` 配置，调度时间位于 `config/global.json` 的 `opening_auction` 配置项（默认 `evening_summary_time=23:00`、`opening_auction_time=09:25`、`opening_auction_deadline=09:30`）；MCP 能力详见 [MCP 使用说明](backend/dev/market_trading_bot/strategy/opening_auction/prompt/opening-auction-prompt.md)。只读查询接口包括 `/api/opening-auction/sentiment-history`（全局情绪历史与仓位建议）、`/api/opening-auction/evening-summary?day=YYYY-MM-DD` 与 `/api/opening-auction/daily-records/{kind}/{day}`。
 
 
 ### 资料归档与价格跟踪
