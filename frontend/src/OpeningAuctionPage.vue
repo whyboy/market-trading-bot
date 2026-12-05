@@ -60,7 +60,14 @@ type DailyRecord = {
   result: { summary?: string; sections?: { title: string; text: string }[]; strategies?: Record<string, StrategyOutput>; selected_stocks?: AuctionPick[] } | null
   raw_markdown?: string | null; analysis_markdown?: string | null
 }
-type Pair = { evening_summary_day: string; opening_auction: DailyRecord | null; evening_summary: DailyRecord | null }
+type PerformanceRow = { selection_date: string; strategy_id: string; symbol: string; day_offset: number; trade_date: string | null; open_price: number | null; close_price: number | null }
+type StrategyCurvePoint = { trade_date: string; daily_return_pct: number; cum_return_pct: number; trade_count: number }
+type StrategyCurve = {
+  strategy_id: string; strategy_name: string; version: string; settlement_rule: string
+  trade_count: number; win_rate_pct: number | null; avg_return_pct: number | null; cum_return_pct: number | null
+  points: StrategyCurvePoint[]
+}
+type Pair = { evening_summary_day: string; opening_auction: DailyRecord | null; evening_summary: DailyRecord | null; stock_performance?: PerformanceRow[] }
 type SentimentHistoryPoint = { trade_date: string; score: number; tier: string | null; tier_key: string | null; position_multiplier: number | null; position_pct: number | null }
 type SentimentTierBand = { min: number; max: number; tier: string; tier_key: string; position_multiplier: number; position_pct: number }
 const DEFAULT_SENTIMENT_TIERS: SentimentTierBand[] = [
@@ -69,6 +76,10 @@ const DEFAULT_SENTIMENT_TIERS: SentimentTierBand[] = [
   { min: 45, max: 75, tier: '正常', tier_key: 'normal', position_multiplier: 1.0, position_pct: 100 },
   { min: 75, max: 90, tier: '高潮', tier_key: 'climax', position_multiplier: 0.6, position_pct: 60 },
   { min: 90, max: 100, tier: '过热', tier_key: 'overheated', position_multiplier: 0.3, position_pct: 30 },
+]
+const DEFAULT_STRATEGY_CURVES: StrategyCurve[] = [
+  { strategy_id: 'v1', strategy_name: '涨停接力', version: 'v1-relay-1.0', settlement_rule: 'T日开盘买入 → T+1日收盘卖出（等权复利）', trade_count: 0, win_rate_pct: null, avg_return_pct: null, cum_return_pct: null, points: [] },
+  { strategy_id: 'v2', strategy_name: '主线板块扫竞价', version: 'v2-sector-scan-1.0', settlement_rule: 'T日开盘买入 → T+1日收盘卖出（等权复利）', trade_count: 0, win_rate_pct: null, avg_return_pct: null, cum_return_pct: null, points: [] },
 ]
 const TIER_BAND_FILLS: Record<string, string> = {
   freezing: '#e8eef6',
@@ -90,6 +101,7 @@ const tierFilter = ref<'ALL' | 'A' | 'B' | 'C'>('ALL')
 const record = ref<DailyRecord | null>(null), pair = ref<Pair | null>(null), loading = ref(false), error = ref('')
 const sentimentPoints = ref<SentimentHistoryPoint[]>([]), sentimentLatest = ref<SentimentHistoryPoint | null>(null)
 const sentimentTiers = ref<SentimentTierBand[]>(DEFAULT_SENTIMENT_TIERS), hoveredSentimentIndex = ref<number | null>(null)
+const strategyCurves = ref<StrategyCurve[]>(DEFAULT_STRATEGY_CURVES)
 const dateList = ref<HTMLElement | null>(null)
 const dates = computed(() => Array.from({ length: 60 }, (_, index) => {
   const value = new Date(`${today.value}T12:00:00+08:00`)
@@ -135,6 +147,54 @@ const activeSentimentPoint = computed(() => {
   }
   return chartPoints.value.length ? chartPoints.value[chartPoints.value.length - 1] : null
 })
+function buildCurveChart(points: StrategyCurvePoint[]) {
+  const width = 460, height = 136, left = 46, right = 14, top = 12, bottom = 24
+  const plotW = width - left - right, plotH = height - top - bottom
+  const values = [0, ...points.map((p) => p.cum_return_pct)]
+  const rawMin = Math.min(...values), rawMax = Math.max(...values)
+  const pad = Math.max(1, (rawMax - rawMin) * 0.15)
+  const minVal = rawMin - pad, maxVal = rawMax + pad
+  const toY = (v: number) => top + ((maxVal - v) / (maxVal - minVal || 1)) * plotH
+  const zeroY = toY(0)
+  const dots = points.map((p, idx) => ({
+    ...p,
+    x: points.length <= 1 ? left + plotW / 2 : left + (idx / (points.length - 1)) * plotW,
+    y: toY(p.cum_return_pct),
+  }))
+  const polyline = dots.map((d) => `${d.x.toFixed(1)},${d.y.toFixed(1)}`).join(' ')
+  const latestVal = points.length ? points[points.length - 1].cum_return_pct : 0
+  const stroke = latestVal >= 0 ? '#c66b57' : '#528772'
+  const xLabels = dots.length <= 4
+    ? dots.map((d) => ({ x: d.x, label: d.trade_date.slice(5) }))
+    : [dots[0], dots[Math.floor(dots.length / 2)], dots[dots.length - 1]].map((d) => ({ x: d.x, label: d.trade_date.slice(5) }))
+  return { width, height, left, right, top, bottom, plotW, plotH, zeroY, dots, polyline, stroke, minVal, maxVal, xLabels }
+}
+const strategyPanels = computed(() => {
+  const dayStrategies = pair.value?.opening_auction?.result?.strategies ?? {}
+  const curves = strategyCurves.value.length ? strategyCurves.value : DEFAULT_STRATEGY_CURVES
+  const ids = Array.from(new Set([...curves.map((c) => c.strategy_id), ...Object.keys(dayStrategies)]))
+  return ids.map((id) => {
+    const curve = curves.find((c) => c.strategy_id === id) ?? {
+      strategy_id: id, strategy_name: dayStrategies[id]?.strategy_name ?? id.toUpperCase(), version: dayStrategies[id]?.version ?? '',
+      settlement_rule: 'T日开盘买入 → T+1日收盘卖出（等权复利）', trade_count: 0, win_rate_pct: null, avg_return_pct: null, cum_return_pct: null, points: [],
+    }
+    return {
+      strategy_id: id,
+      strategy_name: dayStrategies[id]?.strategy_name ?? curve.strategy_name,
+      version: dayStrategies[id]?.version ?? curve.version,
+      curve,
+      chart: buildCurveChart(curve.points),
+      dayResult: dayStrategies[id] ?? null,
+    }
+  })
+})
+function pickReturnT1(strategyId: string, symbol: string) {
+  const rows = (pair.value?.stock_performance ?? []).filter((r) => r.strategy_id === strategyId && r.symbol === symbol)
+  const t0 = rows.find((r) => r.day_offset === 0)
+  const t1 = rows.find((r) => r.day_offset === 1)
+  if (!t0?.open_price || !t1?.close_price || t0.open_price <= 0) return null
+  return ((t1.close_price - t0.open_price) / t0.open_price) * 100
+}
 const labels: Record<string, string> = { running: '执行中', success: '报告已生成', awaiting_rules: '统计已保存 · 等待规则', awaiting_analysis: '统计已保存 · 等待 Codex', analysis_failed: '统计已保存 · 报告生成失败', blocked: '等待前序规则', missing_configuration: '待配置数据源', skipped: '休市跳过', failed: '采集或处理失败', interrupted: '执行中断', missed: '错过执行窗口', data_not_ready: '等待竞价终态' }
 const number = (value: number | null | undefined, digits = 0) => value == null ? '—' : value.toLocaleString('zh-CN', { minimumFractionDigits: digits, maximumFractionDigits: digits })
 const percent = (value: number | null | undefined) => value == null ? '—' : `${value > 0 ? '+' : ''}${number(value, 2)}%`
@@ -147,7 +207,7 @@ const metrics = computed(() => [
   { label: '最高连板', value: number(facts.value?.sentiment.highest_board), unit: '板' },
 ])
 let timer: ReturnType<typeof setInterval> | undefined, controller: AbortController | undefined, requestId = 0
-let sentimentController: AbortController | undefined
+let sentimentController: AbortController | undefined, curvesController: AbortController | undefined
 async function refreshSentimentHistory() {
   sentimentController?.abort()
   const current = new AbortController()
@@ -162,6 +222,20 @@ async function refreshSentimentHistory() {
     if (Array.isArray(data.tiers) && data.tiers.length) sentimentTiers.value = data.tiers
   } catch {
     // 全局情绪走势独立加载，失败不阻塞下方单日复盘
+  } finally { clearTimeout(timeout) }
+}
+async function refreshStrategyCurves() {
+  curvesController?.abort()
+  const current = new AbortController()
+  curvesController = current
+  const timeout = setTimeout(() => current.abort(), 15000)
+  try {
+    const response = await fetch('/api/opening-auction/strategy-curves', { signal: current.signal, cache: 'no-store' })
+    if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) return
+    const data = await response.json()
+    if (Array.isArray(data.strategies) && data.strategies.length) strategyCurves.value = data.strategies
+  } catch {
+    // 模拟收益曲线独立加载，失败不阻塞竞价配对展示
   } finally { clearTimeout(timeout) }
 }
 async function refresh() {
@@ -190,16 +264,18 @@ function selectMode(value: 'evening' | 'auction') { mode.value = value; record.v
 function scrollDates(direction: number) { dateList.value?.scrollBy({ left: direction * dateList.value.clientWidth, behavior: 'smooth' }) }
 onMounted(() => {
   void refreshSentimentHistory()
+  void refreshStrategyCurves()
   void refresh()
   timer = setInterval(() => {
     const next = beijingDay()
     if (day.value === today.value) day.value = next
     today.value = next
     void refreshSentimentHistory()
+    void refreshStrategyCurves()
     void refresh()
   }, 30000)
 })
-onUnmounted(() => { requestId++; clearInterval(timer); controller?.abort(); sentimentController?.abort() })
+onUnmounted(() => { requestId++; clearInterval(timer); controller?.abort(); sentimentController?.abort(); curvesController?.abort() })
 </script>
 
 <template>
@@ -416,37 +492,96 @@ onUnmounted(() => { requestId++; clearInterval(timer); controller?.abort(); sent
       <section v-else-if="!error" class="panel empty"><span class="empty-icon">◷</span><h3>{{ loading ? '正在读取复盘资料' : record?.status === 'skipped' ? '今天休市' : '这一天还没有统计资料' }}</h3><p class="muted">{{ record?.status === 'skipped' ? '休市日不重复生成上一交易日数据。' : '交易日 23:00 采集行情后，这里会展示大盘、情绪评分、候选池与晚间报告。' }}</p></section>
     </template>
     <template v-else>
-      <div class="review-heading"><div><h2>{{ day }} · 竞价配对（V1 接力 / V2 板块扫竞价）</h2><p class="muted">当天 09:25 双轨集合竞价与上一交易日晚间复盘配对，周末和节假日按交易日历衔接。</p></div></div>
-      <section v-if="pair?.opening_auction?.result?.strategies" class="dual-track-grid">
-        <article v-for="track in Object.values(pair.opening_auction.result.strategies)" :key="track.strategy_id" class="panel track-card">
+      <div class="review-heading">
+        <div>
+          <h2>{{ day }} · 次日竞价配对（按策略分面板）</h2>
+          <p class="muted">当天 09:25 各策略独立展示模拟收益曲线与当日命中标的；配对上一交易日（{{ pair?.evening_summary_day ?? '—' }}）晚间复盘。</p>
+        </div>
+        <span class="status" :class="pair?.opening_auction?.status">{{ loading ? '读取中' : error ? '读取失败' : pair?.opening_auction ? labels[pair.opening_auction.status] ?? pair.opening_auction.status : '暂无竞价记录' }}</span>
+      </div>
+      <p v-if="pair?.opening_auction?.reason" class="notice">{{ pair.opening_auction.reason }}</p>
+      <section class="dual-track-grid">
+        <article v-for="panel in strategyPanels" :key="panel.strategy_id" class="panel track-card">
           <div class="section-title">
             <div>
-              <span class="eyebrow">{{ track.strategy_id.toUpperCase() }} · {{ track.version }}</span>
-              <h3>{{ track.strategy_name }}</h3>
+              <span class="eyebrow">STRATEGY {{ panel.strategy_id.toUpperCase() }} · {{ panel.version }}</span>
+              <h3>策略 {{ panel.strategy_id.toUpperCase() }} · {{ panel.strategy_name }}</h3>
             </div>
-            <span class="status success">命中 {{ track.selected_stocks.length }} 只</span>
+            <span class="status" :class="panel.dayResult ? 'success' : ''">{{ panel.dayResult ? `当日命中 ${panel.dayResult.selected_stocks.length} 只` : '当日暂无结果' }}</span>
           </div>
-          <p class="muted track-summary">{{ track.summary }}</p>
-          <div v-if="track.sector_checks?.length" class="sector-check-tags">
-            <span v-for="check in track.sector_checks" :key="check.sector_name" class="sector-check-pill" :class="check.passed ? 'passed' : 'blocked'">
-              {{ check.sector_name }} · 龙头 {{ check.leader_name }} {{ check.leader_auction_pct != null ? percent(check.leader_auction_pct) : '—' }}
-            </span>
-          </div>
-          <ul v-if="track.selected_stocks.length" class="watchlist-stocks">
-            <li v-for="pick in track.selected_stocks" :key="`${track.strategy_id}-${pick.symbol}`" class="watchlist-stock">
-              <div class="watchlist-stock-main">
-                <strong>{{ pick.name || pick.symbol }}</strong>
-                <span class="muted">{{ pick.symbol }}</span>
-                <span v-if="pick.sector_name" class="muted">{{ pick.sector_name }}</span>
-                <span class="watchlist-meta">竞价 {{ percent(pick.auction_pct) }} · {{ number(pick.auction_score, 1) }} 分</span>
+
+          <div class="curve-card">
+            <div class="curve-head">
+              <div>
+                <span class="muted">模拟累计收益（{{ panel.curve.settlement_rule }}）</span>
+                <div class="curve-stats">
+                  <strong class="curve-cum" :class="{ positive: (panel.curve.cum_return_pct ?? 0) > 0, negative: (panel.curve.cum_return_pct ?? 0) < 0 }">{{ percent(panel.curve.cum_return_pct) }}</strong>
+                  <span class="muted">T+1 胜率 <b>{{ panel.curve.win_rate_pct == null ? '—' : `${number(panel.curve.win_rate_pct, 1)}%` }}</b></span>
+                  <span class="muted">单笔均收益 <b>{{ percent(panel.curve.avg_return_pct) }}</b></span>
+                  <span class="muted">已结算 <b>{{ panel.curve.trade_count }}</b> 笔</span>
+                </div>
               </div>
-              <div v-if="pick.reasons?.length" class="watchlist-stock-note"><span class="muted">{{ pick.reasons.join(' · ') }}</span></div>
-            </li>
-          </ul>
-          <p v-else class="muted empty-small">当日早盘无满足条件标的。</p>
+            </div>
+            <svg class="curve-svg" :viewBox="`0 0 ${panel.chart.width} ${panel.chart.height}`" role="img" :aria-label="`策略 ${panel.strategy_id} 模拟收益曲线`">
+              <line :x1="panel.chart.left" :x2="panel.chart.left + panel.chart.plotW" :y1="panel.chart.zeroY" :y2="panel.chart.zeroY" stroke="#cbd5c7" stroke-dasharray="4 4" stroke-width="1" />
+              <text :x="panel.chart.left - 6" :y="panel.chart.zeroY + 3" text-anchor="end" class="svg-axis-label">0%</text>
+              <text :x="panel.chart.left - 6" :y="panel.chart.top + 8" text-anchor="end" class="svg-axis-label">{{ percent(panel.chart.maxVal) }}</text>
+              <text :x="panel.chart.left - 6" :y="panel.chart.top + panel.chart.plotH" text-anchor="end" class="svg-axis-label">{{ percent(panel.chart.minVal) }}</text>
+              <polyline v-if="panel.chart.dots.length > 1" :points="panel.chart.polyline" fill="none" :stroke="panel.chart.stroke" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" />
+              <g v-for="dot in panel.chart.dots" :key="dot.trade_date">
+                <circle :cx="dot.x" :cy="dot.y" r="3.6" :fill="panel.chart.stroke" stroke="#fffefa" stroke-width="1.5">
+                  <title>{{ dot.trade_date }} · 当日 {{ percent(dot.daily_return_pct) }} · 累计 {{ percent(dot.cum_return_pct) }}（{{ dot.trade_count }}笔）</title>
+                </circle>
+              </g>
+              <text v-if="!panel.chart.dots.length" :x="panel.chart.left + panel.chart.plotW / 2" :y="panel.chart.top + panel.chart.plotH / 2 + 4" text-anchor="middle" class="svg-empty-label">暂无已结算 T+1 收益曲线，收盘补齐次日价格后自动绘制</text>
+              <g v-for="item in panel.chart.xLabels" :key="`${item.label}-${item.x}`">
+                <text :x="item.x" :y="panel.chart.height - 6" text-anchor="middle" class="svg-axis-label">{{ item.label }}</text>
+              </g>
+            </svg>
+          </div>
+
+          <template v-if="panel.dayResult">
+            <p class="muted track-summary">{{ panel.dayResult.summary }}</p>
+            <div v-if="panel.dayResult.sector_checks?.length" class="sector-check-tags">
+              <span v-for="check in panel.dayResult.sector_checks" :key="check.sector_name" class="sector-check-pill" :class="check.passed ? 'passed' : 'blocked'">
+                {{ check.sector_name }} · 龙头 {{ check.leader_name }} {{ check.leader_auction_pct != null ? percent(check.leader_auction_pct) : '—' }}
+              </span>
+            </div>
+            <ul v-if="panel.dayResult.selected_stocks.length" class="watchlist-stocks">
+              <li v-for="pick in panel.dayResult.selected_stocks" :key="`${panel.strategy_id}-${pick.symbol}`" class="watchlist-stock">
+                <div class="watchlist-stock-main">
+                  <strong>{{ pick.name || pick.symbol }}</strong>
+                  <span class="muted">{{ pick.symbol }}</span>
+                  <span v-if="pick.sector_name" class="muted">{{ pick.sector_name }}</span>
+                  <span class="watchlist-meta">
+                    竞价 {{ percent(pick.auction_pct) }} · {{ number(pick.auction_score, 1) }} 分
+                    <template v-if="pickReturnT1(panel.strategy_id, pick.symbol) != null">
+                      · <b :class="{ positive: (pickReturnT1(panel.strategy_id, pick.symbol) ?? 0) > 0, negative: (pickReturnT1(panel.strategy_id, pick.symbol) ?? 0) < 0 }">T+1 {{ percent(pickReturnT1(panel.strategy_id, pick.symbol)) }}</b>
+                    </template>
+                  </span>
+                </div>
+                <div v-if="pick.reasons?.length" class="watchlist-stock-note"><span class="muted">{{ pick.reasons.join(' · ') }}</span></div>
+              </li>
+            </ul>
+            <p v-else class="muted empty-small">当日早盘无满足条件标的。</p>
+          </template>
+          <p v-else class="muted empty-small">{{ day }} 暂无该策略的早盘竞价执行结果。</p>
         </article>
       </section>
-      <section class="pair-grid"><article v-for="card in [{ title: '当天集合竞价', date: day, item: pair?.opening_auction }, { title: '上一交易日晚间复盘', date: pair?.evening_summary_day, item: pair?.evening_summary }]" :key="card.title" class="panel"><h3>{{ card.title }}</h3><p class="muted">{{ card.date ?? '等待交易日历' }}</p><p class="status">{{ loading ? '读取中' : error ? '读取失败' : card.item ? labels[card.item.status] ?? card.item.status : '暂无记录' }}</p><p class="muted">{{ card.item?.reason }}</p><p v-if="card.item?.result?.summary" class="pair-summary">{{ card.item.result.summary }}</p><p v-else class="muted empty-small">暂无分析结果</p><details v-if="card.item?.raw_markdown"><summary>查看事实摘要</summary><pre>{{ card.item.raw_markdown }}</pre></details></article></section>
+
+      <section class="panel pair-evening-ref">
+        <div class="section-title">
+          <div>
+            <h3>上一交易日晚间复盘（配对基准）</h3>
+            <p class="muted">行情日期：{{ pair?.evening_summary_day ?? '等待交易日历' }}</p>
+          </div>
+          <span class="status" :class="pair?.evening_summary?.status">{{ loading ? '读取中' : error ? '读取失败' : pair?.evening_summary ? labels[pair.evening_summary.status] ?? pair.evening_summary.status : '暂无记录' }}</span>
+        </div>
+        <p v-if="pair?.evening_summary?.reason" class="muted">{{ pair.evening_summary.reason }}</p>
+        <p v-if="pair?.evening_summary?.result?.summary" class="pair-summary">{{ pair.evening_summary.result.summary }}</p>
+        <p v-else class="muted empty-small">暂无配对晚间复盘摘要。</p>
+        <details v-if="pair?.evening_summary?.raw_markdown"><summary>查看晚间事实摘要</summary><pre>{{ pair.evening_summary.raw_markdown }}</pre></details>
+      </section>
     </template>
     <footer>同花顺金融数据 MCP · 每 30 秒更新 · 评分规则写死在代码中，假设有待早盘竞价验证</footer>
   </main>
@@ -455,6 +590,6 @@ onUnmounted(() => { requestId++; clearInterval(timer); controller?.abort(); sent
 <style>
 body:has(.review-page) { margin:0; background:#f5f6f2; }
 .review-page { max-width:1120px; margin:auto; padding:48px 32px; color:#263b33; font:14px/1.65 Inter,"PingFang SC","Microsoft YaHei",sans-serif; }
-.review-page * { box-sizing:border-box; }.review-page h1,.review-page h2,.review-page h3,.review-page p { margin:0; }.review-page h1 { font-size:32px; letter-spacing:-1px; margin:5px 0 6px; }.review-page h2 { font-size:22px; }.review-page h3 { font-size:15px; font-weight:600; }.review-page h4 { margin:0 0 10px; font-size:14px; }.muted { color:#7c8780; font-size:12px; }.eyebrow { font-size:10px; letter-spacing:2px; color:#668472; font-weight:600; }.review-header,.review-heading,.section-title,.index-label { display:flex; justify-content:space-between; gap:16px; align-items:center; }.review-header { margin-bottom:20px; }.review-header nav { display:flex; gap:20px; }.review-header a { color:#547361; font-size:12px; text-decoration:none; }.global-sentiment-panel { margin-bottom:16px; }.global-sentiment-head { display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap; }.global-sentiment-head h3 { margin:2px 0 4px; font-size:17px; }.position-callout { min-width:236px; border-radius:12px; padding:14px 18px; border:2px solid #cfe0d2; background:#e7f3ea; color:#1f5b3c; display:grid; gap:2px; box-shadow:0 4px 14px #263b330d; }.position-callout.freezing { background:#e6eef8; border-color:#9db8d6; color:#274c70; }.position-callout.recovery { background:#e6f2e4; border-color:#9dc4a2; color:#29593b; }.position-callout.normal { background:#dff2e5; border-color:#68a782; color:#185536; }.position-callout.climax { background:#fbf0db; border-color:#dbb372; color:#86571c; }.position-callout.overheated { background:#fceae5; border-color:#df9384; color:#9e3c2e; }.position-callout.empty-callout { background:#f2f4ef; border-color:#dce2d8; color:#647367; }.position-callout-label { font-size:11px; font-weight:600; opacity:.85; }.position-callout-main { display:flex; align-items:baseline; gap:10px; margin:2px 0; }.position-callout-tier { font-size:20px; font-weight:700; letter-spacing:.5px; }.position-callout-pct { font-size:34px; font-weight:800; line-height:1.05; letter-spacing:-1px; }.position-callout-sub { font-size:11px; opacity:.85; }.sentiment-chart-box { margin-top:16px; border:1px solid #e6ebe2; border-radius:10px; padding:12px 14px 8px; background:#fffefb; }.sentiment-chart-meta { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:8px; min-height:24px; }.sentiment-hover-readout { display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:12px; color:#384d41; }.sentiment-svg { width:100%; height:auto; display:block; overflow:visible; }.svg-axis-label { font-size:10px; fill:#849080; }.svg-band-label { font-size:11px; fill:#5f7064; font-weight:600; }.svg-empty-label { font-size:12px; fill:#8c978a; }.svg-point { cursor:pointer; transition:r .15s ease; }.sentiment-tier-strip { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px; margin-top:12px; }.sentiment-tier-item { border:1px solid #e6ebe2; border-radius:8px; padding:8px 10px; display:grid; gap:2px; font-size:12px; background:#fafbf8; color:#506256; }.sentiment-tier-item.freezing.active { background:#e6eef8; border-color:#7ea3cc; color:#274c70; box-shadow:0 0 0 1px #7ea3cc inset; }.sentiment-tier-item.recovery.active { background:#e6f2e4; border-color:#84b58b; color:#29593b; box-shadow:0 0 0 1px #84b58b inset; }.sentiment-tier-item.normal.active { background:#dff2e5; border-color:#5b9d77; color:#185536; box-shadow:0 0 0 1px #5b9d77 inset; }.sentiment-tier-item.climax.active { background:#fbf0db; border-color:#d4a357; color:#86571c; box-shadow:0 0 0 1px #d4a357 inset; }.sentiment-tier-item.overheated.active { background:#fceae5; border-color:#d98372; color:#9e3c2e; box-shadow:0 0 0 1px #d98372 inset; }.sentiment-tier-range { font-size:10px; color:#828e81; }.sentiment-tier-item strong { font-size:13px; }.sentiment-tier-pos { font-size:11px; font-weight:600; }.sentiment-tier-pos small { font-weight:400; opacity:.8; }.date-bar { padding:18px 22px; }.review-tabs { display:flex; gap:4px; padding:4px; background:#e9ede5; border-radius:10px; }.review-page button { cursor:pointer; font:inherit; font-size:12px; color:#6c7b71; background:transparent; border:1px solid transparent; border-radius:7px; padding:8px 14px; }.review-tabs button.active { color:#244e39; background:white; box-shadow:0 1px 4px #263b3310; }.review-page button:disabled { opacity:.45; cursor:default; }.review-page :focus-visible { outline:2px solid #709b7c; outline-offset:3px; }.date-controls { display:flex; align-items:center; gap:10px; }.date-picker { display:flex; align-items:center; gap:8px; font-size:12px; color:#7c8780; }.date-picker input { border:1px solid #dce5d8; border-radius:8px; background:white; color:#3f5548; font:inherit; padding:6px 10px; }.refresh-btn { border:1px solid #dce5d8!important; background:white!important; color:#456451!important; }.date-navigation { display:flex; gap:8px; margin-top:16px; min-width:0; }.date-navigation nav { display:flex; flex:1; min-width:0; gap:8px; overflow-x:auto; scrollbar-width:none; }.date-navigation nav::-webkit-scrollbar { display:none; }.date-navigation button { border:1px solid #dfe5dc; background:white; color:#52725e; white-space:nowrap; flex-shrink:0; padding:6px 12px; }.date-navigation button:hover { background:#f2f6ef; }.date-navigation button.active { color:white; background:#467762; border-color:#467762; }.review-heading { margin:24px 0 20px; }.review-heading h2 span { font-size:10px; font-weight:400; padding:3px 8px; border:1px solid #dce5d8; border-radius:5px; margin-left:5px; vertical-align:middle; }.status { font-size:11px; padding:5px 10px; border-radius:6px; background:#e9eee7; color:#6b7a6e; display:inline-block; }.status.success { color:#477052; background:#e4eee1; }.status.analysis_failed,.status.awaiting_analysis { background:#f6ecda; color:#947644; }.panel { border:1px solid #e0e5dc; border-radius:12px; padding:24px; background:#fffefa; }.indices { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; margin-bottom:16px; }.index-label span { font-size:10px; color:#9aa298; }.index-value { font-size:28px; font-weight:500; letter-spacing:-.6px; margin:14px 0 8px; }.index-value span { font-size:13px; letter-spacing:0; margin-left:10px; }.positive { color:#c66b57; }.negative { color:#528772; }.market-overview,.watchlist-panel,.sectors-panel,.candidates-panel { margin-bottom:16px; }.watchlist-groups { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin-top:16px; }.watchlist-group { border:1px solid #e6ebe2; border-radius:10px; padding:14px 16px; background:#fbfcf8; }.watchlist-group-head { display:flex; justify-content:space-between; align-items:center; gap:10px; padding-bottom:10px; border-bottom:1px solid #edf0e9; }.watchlist-group-title { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }.sector-tier-pill { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:600; white-space:nowrap; }.sector-tier-pill.top_main { background:#e2f2e7; color:#1f6140; }.sector-tier-pill.strong_branch { background:#e7f0f7; color:#2d5d82; }.sector-tier-pill.normal_hotspot { background:#f6ecd9; color:#8f682b; }.sector-tier-pill.weak { background:#f1f2ef; color:#7c857d; }.watchlist-stocks { list-style:none; margin:10px 0 0; padding:0; display:grid; gap:10px; }.watchlist-stock { display:grid; gap:4px; padding-bottom:8px; border-bottom:1px dashed #edf0e9; }.watchlist-stock:last-child { padding-bottom:0; border-bottom:0; }.watchlist-stock-main { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:13px; }.watchlist-meta { margin-left:auto; font-size:12px; color:#52725e; font-weight:500; }.watchlist-stock-note { display:flex; align-items:center; gap:6px; flex-wrap:wrap; padding-left:32px; }.dual-track-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin-bottom:16px; }.track-summary { margin:10px 0 12px!important; }.sector-check-tags { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; }.sector-check-pill { font-size:11px; padding:3px 8px; border-radius:999px; }.sector-check-pill.passed { background:#e4eee1; color:#2b5d40; }.sector-check-pill.blocked { background:#fbece8; color:#b35042; }.v2-scan-strip { margin-top:16px; padding-top:14px; border-top:1px solid #edf0e9; }.v2-scan-tags { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }.v2-scan-pill { display:inline-flex; align-items:center; gap:6px; padding:5px 10px; border-radius:8px; background:#f4f7f1; border:1px solid #e2e9dc; font-size:12px; }.sentiment-badges { display:flex; gap:8px; flex-wrap:wrap; }.tier-badge,.multiplier-badge { font-size:12px; padding:4px 10px; border-radius:999px; font-weight:600; }.tier-badge.freezing { background:#e8eef6; color:#3d6488; }.tier-badge.recovery { background:#e4eee1; color:#3d6b4d; }.tier-badge.normal { background:#e3f1e7; color:#256445; }.tier-badge.climax { background:#f7ecd8; color:#9a6b2f; }.tier-badge.overheated { background:#fbece8; color:#b35042; }.multiplier-badge { background:#eef1ea; color:#455b4e; }.check-list { margin:14px 0 0; padding-left:18px; color:#667568; font-size:12px; }.check-list li { margin:4px 0; }.metrics { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); margin-top:24px; gap:12px; }.metrics>div { border-right:1px solid #edf0e9; padding-left:12px; }.metrics>div:first-child { padding-left:0; }.metrics>div:last-child { border:0; }.metrics span { display:block; color:#849080; font-size:12px; }.metrics strong { display:block; font-size:26px; font-weight:500; margin-top:6px; }.metrics small,.ladder small { font-size:11px; color:#8b9587; font-weight:400; }.breadth { display:flex; flex-wrap:wrap; gap:18px 28px; border-top:1px solid #edf0e9; padding-top:16px; margin-top:22px; color:#899181; font-size:12px; }.breadth b { font-weight:500; margin-left:6px; }.table-wrap { overflow-x:auto; margin-top:16px; }.score-table { width:100%; border-collapse:collapse; font-size:12px; text-align:left; min-width:680px; }.score-table th { color:#849080; font-weight:500; padding:10px 8px; border-bottom:1px solid #e6ebe2; white-space:nowrap; }.score-table td { padding:11px 8px; border-bottom:1px solid #f0f3ec; vertical-align:middle; }.score-num { font-size:14px; color:#244e39; }.sub-scores { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; color:#627366; white-space:nowrap; }.tier-filters { display:flex; gap:6px; flex-wrap:wrap; }.tier-filters button { border:1px solid #dfe5dc; background:white; padding:5px 10px; font-size:11px; }.tier-filters button.active { background:#467762; color:white; border-color:#467762; }.tier-pill { display:inline-block; min-width:24px; text-align:center; padding:2px 8px; border-radius:6px; font-weight:700; font-size:11px; }.tier-a { background:#e2f2e7; color:#226644; }.tier-b { background:#f6ecd9; color:#8f682b; }.tier-c { background:#f1f2ef; color:#7c857d; }.risk-cell { max-width:260px; }.risk-tag { display:inline-block; background:#fbece8; color:#b35042; padding:2px 7px; border-radius:5px; font-size:11px; margin:2px 4px 2px 0; }.structure-grid { display:grid; grid-template-columns:1.3fr 1fr; gap:16px; margin-bottom:16px; }.themes { margin-top:20px; }.theme-row { display:grid; grid-template-columns:minmax(70px,1fr) 1fr 40px; align-items:center; gap:12px; font-size:12px; margin:13px 0; }.theme-row>span { overflow-wrap:anywhere; }.theme-row strong { text-align:right; font-weight:400; color:#7e8d77; }.bar-track { height:5px; background:#eff2e9; border-radius:4px; overflow:hidden; }.bar-track div { height:100%; background:#8eaa82; border-radius:4px; }.footnote { font-size:10px; color:#a0a796; margin-top:20px!important; }.ladder { margin-top:18px; display:grid; gap:10px; }.ladder>div { display:flex; justify-content:space-between; border-bottom:1px solid #f0f2eb; padding:7px 0; font-size:12px; }.ladder strong { font-size:17px; font-weight:500; }.report { margin-bottom:16px; }.report-section { display:grid; grid-template-columns:130px minmax(0,1fr); gap:18px; padding:24px 0; border-bottom:1px solid #edf0e9; }.report-section:last-child { border-bottom:0; padding-bottom:0; }.report-section h4 { color:#607953; }.report-section p { font-size:13px; line-height:1.95; white-space:pre-wrap; overflow-wrap:anywhere; color:#62705e; }.source-details { font-size:12px; color:#7d8974; }.source-details summary,.review-page details summary { cursor:pointer; }.review-page pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:360px; overflow:auto; padding:16px; background:#f4f6ef; border-radius:8px; font-size:11px; }.source-details .muted { margin:12px 0; }.notice { background:#f5eddb; color:#9a7e46; border-radius:8px; padding:12px 16px; font-size:12px; margin-bottom:16px!important; }.error { padding:12px 16px; background:#faeee8; color:#ad6352; border-radius:8px; margin-top:16px!important; }.empty { text-align:center; padding:80px 24px; }.empty .muted { margin-top:12px; }.empty-icon { font-size:34px; display:block; color:#97a38a; margin-bottom:12px; }.empty-small { padding:24px 0; }.pair-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }.pair-grid .status { margin:16px 0; }.pair-summary { white-space:pre-wrap; margin-top:18px!important; font-size:13px; max-height:600px; overflow:auto; }.review-page footer { text-align:center; margin-top:30px; color:#a0a895; font-size:10px; }
+.review-page * { box-sizing:border-box; }.review-page h1,.review-page h2,.review-page h3,.review-page p { margin:0; }.review-page h1 { font-size:32px; letter-spacing:-1px; margin:5px 0 6px; }.review-page h2 { font-size:22px; }.review-page h3 { font-size:15px; font-weight:600; }.review-page h4 { margin:0 0 10px; font-size:14px; }.muted { color:#7c8780; font-size:12px; }.eyebrow { font-size:10px; letter-spacing:2px; color:#668472; font-weight:600; }.review-header,.review-heading,.section-title,.index-label { display:flex; justify-content:space-between; gap:16px; align-items:center; }.review-header { margin-bottom:20px; }.review-header nav { display:flex; gap:20px; }.review-header a { color:#547361; font-size:12px; text-decoration:none; }.global-sentiment-panel { margin-bottom:16px; }.global-sentiment-head { display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap; }.global-sentiment-head h3 { margin:2px 0 4px; font-size:17px; }.position-callout { min-width:236px; border-radius:12px; padding:14px 18px; border:2px solid #cfe0d2; background:#e7f3ea; color:#1f5b3c; display:grid; gap:2px; box-shadow:0 4px 14px #263b330d; }.position-callout.freezing { background:#e6eef8; border-color:#9db8d6; color:#274c70; }.position-callout.recovery { background:#e6f2e4; border-color:#9dc4a2; color:#29593b; }.position-callout.normal { background:#dff2e5; border-color:#68a782; color:#185536; }.position-callout.climax { background:#fbf0db; border-color:#dbb372; color:#86571c; }.position-callout.overheated { background:#fceae5; border-color:#df9384; color:#9e3c2e; }.position-callout.empty-callout { background:#f2f4ef; border-color:#dce2d8; color:#647367; }.position-callout-label { font-size:11px; font-weight:600; opacity:.85; }.position-callout-main { display:flex; align-items:baseline; gap:10px; margin:2px 0; }.position-callout-tier { font-size:20px; font-weight:700; letter-spacing:.5px; }.position-callout-pct { font-size:34px; font-weight:800; line-height:1.05; letter-spacing:-1px; }.position-callout-sub { font-size:11px; opacity:.85; }.sentiment-chart-box { margin-top:16px; border:1px solid #e6ebe2; border-radius:10px; padding:12px 14px 8px; background:#fffefb; }.sentiment-chart-meta { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:8px; min-height:24px; }.sentiment-hover-readout { display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:12px; color:#384d41; }.sentiment-svg { width:100%; height:auto; display:block; overflow:visible; }.svg-axis-label { font-size:10px; fill:#849080; }.svg-band-label { font-size:11px; fill:#5f7064; font-weight:600; }.svg-empty-label { font-size:12px; fill:#8c978a; }.svg-point { cursor:pointer; transition:r .15s ease; }.sentiment-tier-strip { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px; margin-top:12px; }.sentiment-tier-item { border:1px solid #e6ebe2; border-radius:8px; padding:8px 10px; display:grid; gap:2px; font-size:12px; background:#fafbf8; color:#506256; }.sentiment-tier-item.freezing.active { background:#e6eef8; border-color:#7ea3cc; color:#274c70; box-shadow:0 0 0 1px #7ea3cc inset; }.sentiment-tier-item.recovery.active { background:#e6f2e4; border-color:#84b58b; color:#29593b; box-shadow:0 0 0 1px #84b58b inset; }.sentiment-tier-item.normal.active { background:#dff2e5; border-color:#5b9d77; color:#185536; box-shadow:0 0 0 1px #5b9d77 inset; }.sentiment-tier-item.climax.active { background:#fbf0db; border-color:#d4a357; color:#86571c; box-shadow:0 0 0 1px #d4a357 inset; }.sentiment-tier-item.overheated.active { background:#fceae5; border-color:#d98372; color:#9e3c2e; box-shadow:0 0 0 1px #d98372 inset; }.sentiment-tier-range { font-size:10px; color:#828e81; }.sentiment-tier-item strong { font-size:13px; }.sentiment-tier-pos { font-size:11px; font-weight:600; }.sentiment-tier-pos small { font-weight:400; opacity:.8; }.date-bar { padding:18px 22px; }.review-tabs { display:flex; gap:4px; padding:4px; background:#e9ede5; border-radius:10px; }.review-page button { cursor:pointer; font:inherit; font-size:12px; color:#6c7b71; background:transparent; border:1px solid transparent; border-radius:7px; padding:8px 14px; }.review-tabs button.active { color:#244e39; background:white; box-shadow:0 1px 4px #263b3310; }.review-page button:disabled { opacity:.45; cursor:default; }.review-page :focus-visible { outline:2px solid #709b7c; outline-offset:3px; }.date-controls { display:flex; align-items:center; gap:10px; }.date-picker { display:flex; align-items:center; gap:8px; font-size:12px; color:#7c8780; }.date-picker input { border:1px solid #dce5d8; border-radius:8px; background:white; color:#3f5548; font:inherit; padding:6px 10px; }.refresh-btn { border:1px solid #dce5d8!important; background:white!important; color:#456451!important; }.date-navigation { display:flex; gap:8px; margin-top:16px; min-width:0; }.date-navigation nav { display:flex; flex:1; min-width:0; gap:8px; overflow-x:auto; scrollbar-width:none; }.date-navigation nav::-webkit-scrollbar { display:none; }.date-navigation button { border:1px solid #dfe5dc; background:white; color:#52725e; white-space:nowrap; flex-shrink:0; padding:6px 12px; }.date-navigation button:hover { background:#f2f6ef; }.date-navigation button.active { color:white; background:#467762; border-color:#467762; }.review-heading { margin:24px 0 20px; }.review-heading h2 span { font-size:10px; font-weight:400; padding:3px 8px; border:1px solid #dce5d8; border-radius:5px; margin-left:5px; vertical-align:middle; }.status { font-size:11px; padding:5px 10px; border-radius:6px; background:#e9eee7; color:#6b7a6e; display:inline-block; }.status.success { color:#477052; background:#e4eee1; }.status.analysis_failed,.status.awaiting_analysis { background:#f6ecda; color:#947644; }.panel { border:1px solid #e0e5dc; border-radius:12px; padding:24px; background:#fffefa; }.indices { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; margin-bottom:16px; }.index-label span { font-size:10px; color:#9aa298; }.index-value { font-size:28px; font-weight:500; letter-spacing:-.6px; margin:14px 0 8px; }.index-value span { font-size:13px; letter-spacing:0; margin-left:10px; }.positive { color:#c66b57; }.negative { color:#528772; }.market-overview,.watchlist-panel,.sectors-panel,.candidates-panel { margin-bottom:16px; }.watchlist-groups { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin-top:16px; }.watchlist-group { border:1px solid #e6ebe2; border-radius:10px; padding:14px 16px; background:#fbfcf8; }.watchlist-group-head { display:flex; justify-content:space-between; align-items:center; gap:10px; padding-bottom:10px; border-bottom:1px solid #edf0e9; }.watchlist-group-title { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }.sector-tier-pill { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:600; white-space:nowrap; }.sector-tier-pill.top_main { background:#e2f2e7; color:#1f6140; }.sector-tier-pill.strong_branch { background:#e7f0f7; color:#2d5d82; }.sector-tier-pill.normal_hotspot { background:#f6ecd9; color:#8f682b; }.sector-tier-pill.weak { background:#f1f2ef; color:#7c857d; }.watchlist-stocks { list-style:none; margin:10px 0 0; padding:0; display:grid; gap:10px; }.watchlist-stock { display:grid; gap:4px; padding-bottom:8px; border-bottom:1px dashed #edf0e9; }.watchlist-stock:last-child { padding-bottom:0; border-bottom:0; }.watchlist-stock-main { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:13px; }.watchlist-meta { margin-left:auto; font-size:12px; color:#52725e; font-weight:500; }.watchlist-stock-note { display:flex; align-items:center; gap:6px; flex-wrap:wrap; padding-left:32px; }.dual-track-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin-bottom:16px; }.curve-card { margin:14px 0 12px; border:1px solid #e6ebe2; border-radius:10px; padding:12px 14px 8px; background:#fbfcf8; }.curve-stats { display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; margin:4px 0 8px; }.curve-cum { font-size:22px; font-weight:700; letter-spacing:-.4px; }.curve-svg { width:100%; height:auto; display:block; overflow:visible; }.pair-evening-ref { margin-bottom:16px; }.track-summary { margin:10px 0 12px!important; }.sector-check-tags { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; }.sector-check-pill { font-size:11px; padding:3px 8px; border-radius:999px; }.sector-check-pill.passed { background:#e4eee1; color:#2b5d40; }.sector-check-pill.blocked { background:#fbece8; color:#b35042; }.v2-scan-strip { margin-top:16px; padding-top:14px; border-top:1px solid #edf0e9; }.v2-scan-tags { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }.v2-scan-pill { display:inline-flex; align-items:center; gap:6px; padding:5px 10px; border-radius:8px; background:#f4f7f1; border:1px solid #e2e9dc; font-size:12px; }.sentiment-badges { display:flex; gap:8px; flex-wrap:wrap; }.tier-badge,.multiplier-badge { font-size:12px; padding:4px 10px; border-radius:999px; font-weight:600; }.tier-badge.freezing { background:#e8eef6; color:#3d6488; }.tier-badge.recovery { background:#e4eee1; color:#3d6b4d; }.tier-badge.normal { background:#e3f1e7; color:#256445; }.tier-badge.climax { background:#f7ecd8; color:#9a6b2f; }.tier-badge.overheated { background:#fbece8; color:#b35042; }.multiplier-badge { background:#eef1ea; color:#455b4e; }.check-list { margin:14px 0 0; padding-left:18px; color:#667568; font-size:12px; }.check-list li { margin:4px 0; }.metrics { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); margin-top:24px; gap:12px; }.metrics>div { border-right:1px solid #edf0e9; padding-left:12px; }.metrics>div:first-child { padding-left:0; }.metrics>div:last-child { border:0; }.metrics span { display:block; color:#849080; font-size:12px; }.metrics strong { display:block; font-size:26px; font-weight:500; margin-top:6px; }.metrics small,.ladder small { font-size:11px; color:#8b9587; font-weight:400; }.breadth { display:flex; flex-wrap:wrap; gap:18px 28px; border-top:1px solid #edf0e9; padding-top:16px; margin-top:22px; color:#899181; font-size:12px; }.breadth b { font-weight:500; margin-left:6px; }.table-wrap { overflow-x:auto; margin-top:16px; }.score-table { width:100%; border-collapse:collapse; font-size:12px; text-align:left; min-width:680px; }.score-table th { color:#849080; font-weight:500; padding:10px 8px; border-bottom:1px solid #e6ebe2; white-space:nowrap; }.score-table td { padding:11px 8px; border-bottom:1px solid #f0f3ec; vertical-align:middle; }.score-num { font-size:14px; color:#244e39; }.sub-scores { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; color:#627366; white-space:nowrap; }.tier-filters { display:flex; gap:6px; flex-wrap:wrap; }.tier-filters button { border:1px solid #dfe5dc; background:white; padding:5px 10px; font-size:11px; }.tier-filters button.active { background:#467762; color:white; border-color:#467762; }.tier-pill { display:inline-block; min-width:24px; text-align:center; padding:2px 8px; border-radius:6px; font-weight:700; font-size:11px; }.tier-a { background:#e2f2e7; color:#226644; }.tier-b { background:#f6ecd9; color:#8f682b; }.tier-c { background:#f1f2ef; color:#7c857d; }.risk-cell { max-width:260px; }.risk-tag { display:inline-block; background:#fbece8; color:#b35042; padding:2px 7px; border-radius:5px; font-size:11px; margin:2px 4px 2px 0; }.structure-grid { display:grid; grid-template-columns:1.3fr 1fr; gap:16px; margin-bottom:16px; }.themes { margin-top:20px; }.theme-row { display:grid; grid-template-columns:minmax(70px,1fr) 1fr 40px; align-items:center; gap:12px; font-size:12px; margin:13px 0; }.theme-row>span { overflow-wrap:anywhere; }.theme-row strong { text-align:right; font-weight:400; color:#7e8d77; }.bar-track { height:5px; background:#eff2e9; border-radius:4px; overflow:hidden; }.bar-track div { height:100%; background:#8eaa82; border-radius:4px; }.footnote { font-size:10px; color:#a0a796; margin-top:20px!important; }.ladder { margin-top:18px; display:grid; gap:10px; }.ladder>div { display:flex; justify-content:space-between; border-bottom:1px solid #f0f2eb; padding:7px 0; font-size:12px; }.ladder strong { font-size:17px; font-weight:500; }.report { margin-bottom:16px; }.report-section { display:grid; grid-template-columns:130px minmax(0,1fr); gap:18px; padding:24px 0; border-bottom:1px solid #edf0e9; }.report-section:last-child { border-bottom:0; padding-bottom:0; }.report-section h4 { color:#607953; }.report-section p { font-size:13px; line-height:1.95; white-space:pre-wrap; overflow-wrap:anywhere; color:#62705e; }.source-details { font-size:12px; color:#7d8974; }.source-details summary,.review-page details summary { cursor:pointer; }.review-page pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:360px; overflow:auto; padding:16px; background:#f4f6ef; border-radius:8px; font-size:11px; }.source-details .muted { margin:12px 0; }.notice { background:#f5eddb; color:#9a7e46; border-radius:8px; padding:12px 16px; font-size:12px; margin-bottom:16px!important; }.error { padding:12px 16px; background:#faeee8; color:#ad6352; border-radius:8px; margin-top:16px!important; }.empty { text-align:center; padding:80px 24px; }.empty .muted { margin-top:12px; }.empty-icon { font-size:34px; display:block; color:#97a38a; margin-bottom:12px; }.empty-small { padding:24px 0; }.pair-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }.pair-grid .status { margin:16px 0; }.pair-summary { white-space:pre-wrap; margin-top:18px!important; font-size:13px; max-height:600px; overflow:auto; }.review-page footer { text-align:center; margin-top:30px; color:#a0a895; font-size:10px; }
 @media(max-width:700px) { .review-page { padding:26px 16px; }.review-header { align-items:flex-start; }.review-header nav { flex-direction:column; gap:8px; }.position-callout { width:100%; }.sentiment-tier-strip { grid-template-columns:repeat(2,minmax(0,1fr)); }.indices { grid-template-columns:1fr; }.index-card { padding:18px 20px; }.index-value { margin:8px 0; }.watchlist-groups,.dual-track-grid,.structure-grid,.pair-grid { grid-template-columns:1fr; }.watchlist-stock-note { padding-left:0; }.metrics { grid-template-columns:repeat(3,minmax(0,1fr)); row-gap:20px; }.metrics>div { padding-left:0; border:0; }.metrics strong { font-size:24px; }.breadth { gap:12px 20px; }.report-section { grid-template-columns:1fr; gap:0; }.section-title { align-items:flex-start; flex-wrap:wrap; gap:10px; }.review-heading { align-items:flex-start; }.date-controls { width:100%; justify-content:space-between; }.date-picker input { min-width:135px; }.panel { padding:20px; }.date-bar { padding:16px; } }
 </style>

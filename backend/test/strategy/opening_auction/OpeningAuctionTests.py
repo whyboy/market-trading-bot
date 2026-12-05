@@ -441,3 +441,44 @@ class OpeningAuctionTests(unittest.TestCase):
             v2_rows = {row['symbol'] for row in connection.execute('SELECT symbol FROM v_perf_opening_auction_v2').fetchall()}
         self.assertEqual(v1_rows, {'600101.SH'})
         self.assertEqual(v2_rows, {'600201.SH'})
+
+    def test_strategy_curves_api_computes_t1_compounded_returns(self):
+        settings = {'storage': {'data_dir': 'data'}, 'market': {}}
+        with patch.object(app_module, 'ROOT', self.root), patch.object(app_module, 'load_settings', return_value=settings):
+            client = TestClient(app_module.app)
+            try:
+                empty = client.get('/api/opening-auction/strategy-curves').json()
+                self.assertEqual([item['strategy_id'] for item in empty['strategies']], ['v1', 'v2'])
+                self.assertEqual(empty['strategies'][0]['points'], [])
+                self.assertFalse((self.root / 'data').exists())
+
+                repository = OpeningAuctionRepository(self.root / 'data')
+                for day_str, picks in [
+                    ('2026-12-07', [{'symbol': '600101.SH', 'strategy_id': 'v1'}, {'symbol': '600201.SH', 'strategy_id': 'v2'}]),
+                    ('2026-12-08', [{'symbol': '600102.SH', 'strategy_id': 'v1'}]),
+                ]:
+                    rec_id = repository.create_daily_record('opening_auction', day_str, self.current.isoformat())
+                    repository.update_daily_record(
+                        record_id=rec_id, status='success', reason='',
+                        finished_at=self.current.isoformat(), result={'summary': day_str, 'selected_stocks': picks},
+                    )
+                repository.save_prices('2026-12-07', '600101.SH', 0, '2026-12-07', open_price=10.0, close_price=10.5)
+                repository.save_prices('2026-12-07', '600101.SH', 1, '2026-12-08', open_price=10.6, close_price=11.0)
+                repository.save_prices('2026-12-08', '600102.SH', 0, '2026-12-08', open_price=20.0, close_price=19.8)
+                repository.save_prices('2026-12-08', '600102.SH', 1, '2026-12-09', open_price=19.5, close_price=19.0)
+                repository.save_prices('2026-12-07', '600201.SH', 0, '2026-12-07', open_price=20.0, close_price=20.4)
+                repository.save_prices('2026-12-07', '600201.SH', 1, '2026-12-08', open_price=20.5, close_price=21.0)
+
+                data = client.get('/api/opening-auction/strategy-curves').json()
+                curves = {item['strategy_id']: item for item in data['strategies']}
+                # v1: day1 +10.0%, day2 -5.0% -> 1.10 * 0.95 = 1.045 (+4.5%)
+                self.assertEqual(curves['v1']['trade_count'], 2)
+                self.assertEqual(curves['v1']['win_rate_pct'], 50.0)
+                self.assertEqual(curves['v1']['cum_return_pct'], 4.5)
+                self.assertEqual([p['cum_return_pct'] for p in curves['v1']['points']], [10.0, 4.5])
+                # v2: day1 +5.0%
+                self.assertEqual(curves['v2']['trade_count'], 1)
+                self.assertEqual(curves['v2']['win_rate_pct'], 100.0)
+                self.assertEqual(curves['v2']['cum_return_pct'], 5.0)
+            finally:
+                client.close()

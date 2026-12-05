@@ -253,6 +253,56 @@ class OpeningAuctionService:
             'tiers': EveningScoringEngine.sentiment_tier_bands(),
         }
 
+    def list_strategy_curves(self):
+        """基于 stock_performance（T日开盘买 -> T+1日收盘卖）计算各早盘策略模拟累计收益曲线。"""
+        rows = self.repository.list_performance()
+        grouped = {}
+        for row in rows:
+            sid = row.get('strategy_id') or 'v1'
+            grouped.setdefault(sid, {}).setdefault(row['selection_date'], {}).setdefault(row['symbol'], {})[row['day_offset']] = row
+
+        result = []
+        for strategy in self.strategies:
+            sid = strategy.strategy_id
+            dates_map = grouped.get(sid, {})
+            nav = 1.0
+            points = []
+            all_returns = []
+            for selection_day in sorted(dates_map):
+                day_returns = []
+                for offsets in dates_map[selection_day].values():
+                    t0 = offsets.get(0) or {}
+                    t1 = offsets.get(1) or {}
+                    buy = t0.get('open_price')
+                    sell = t1.get('close_price')
+                    if (isinstance(buy, (int, float)) and isinstance(sell, (int, float))
+                            and math.isfinite(buy) and math.isfinite(sell) and buy > 0 and sell > 0):
+                        day_returns.append((sell - buy) / buy)
+                if not day_returns:
+                    continue
+                daily_ret = sum(day_returns) / len(day_returns)
+                nav *= (1.0 + daily_ret)
+                all_returns.extend(day_returns)
+                points.append({
+                    'trade_date': selection_day,
+                    'daily_return_pct': round(daily_ret * 100, 2),
+                    'cum_return_pct': round((nav - 1.0) * 100, 2),
+                    'trade_count': len(day_returns),
+                })
+            win_count = sum(1 for r in all_returns if r > 0)
+            result.append({
+                'strategy_id': sid,
+                'strategy_name': strategy.strategy_name,
+                'version': strategy.version,
+                'settlement_rule': 'T日开盘买入 → T+1日收盘卖出（等权复利）',
+                'trade_count': len(all_returns),
+                'win_rate_pct': round(win_count / len(all_returns) * 100, 1) if all_returns else None,
+                'avg_return_pct': round(sum(all_returns) / len(all_returns) * 100, 2) if all_returns else None,
+                'cum_return_pct': round((nav - 1.0) * 100, 2) if points else None,
+                'points': points,
+            })
+        return {'strategies': result}
+
     def get_day(self, day):
         """配对所选日期的竞价记录与上一交易日复盘，避免跨日错配。"""
         context = self.get_trading_day(day)

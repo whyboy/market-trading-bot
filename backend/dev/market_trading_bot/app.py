@@ -99,6 +99,14 @@ def opening_auction_sentiment_history(response: Response, limit: int = Query(60,
     return OpeningAuctionService(ROOT / settings['storage']['data_dir'], settings).list_sentiment_history(limit=limit)
 
 
+@app.get('/api/opening-auction/strategy-curves')
+def opening_auction_strategy_curves(response: Response):
+    """返回 V1/V2 各早盘策略基于 T 日开盘买、T+1 收盘卖的模拟累计收益曲线。"""
+    response.headers['Cache-Control'] = 'no-store'
+    settings = load_settings()
+    return OpeningAuctionService(ROOT / settings['storage']['data_dir'], settings).list_strategy_curves()
+
+
 @app.get('/api/opening-auction/day')
 def opening_auction_day(response: Response, day: date):
     """返回所选日期的竞价结果及上一交易日复盘。"""
