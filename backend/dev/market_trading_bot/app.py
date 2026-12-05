@@ -107,6 +107,14 @@ def opening_auction_strategy_curves(response: Response):
     return OpeningAuctionService(ROOT / settings['storage']['data_dir'], settings).list_strategy_curves()
 
 
+@app.get('/api/opening-auction/logs/{day}')
+def opening_auction_logs(day: date, response: Response):
+    """只读返回指定日期的集合竞价运行日志行，供前端按策略标签过滤查看。"""
+    response.headers['Cache-Control'] = 'no-store'
+    settings = load_settings()
+    return OpeningAuctionService(ROOT / settings['storage']['data_dir'], settings).read_logs(day)
+
+
 @app.get('/api/opening-auction/day')
 def opening_auction_day(response: Response, day: date):
     """返回所选日期的竞价结果及上一交易日复盘。"""

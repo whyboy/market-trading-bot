@@ -482,3 +482,41 @@ class OpeningAuctionTests(unittest.TestCase):
                 self.assertEqual(curves['v2']['cum_return_pct'], 5.0)
             finally:
                 client.close()
+
+    def test_opening_auction_logs_persist_and_support_strategy_filtering(self):
+        settings = {
+            'storage': {'data_dir': 'data'},
+            'market': {},
+            'logging': {'directory': 'logs', 'retention_dates': 30, 'level': 'INFO'},
+        }
+        with patch.object(app_module, 'ROOT', self.root), patch.object(app_module, 'load_settings', return_value=settings):
+            client = TestClient(app_module.app)
+            try:
+                empty = client.get('/api/opening-auction/logs/2026-12-07').json()
+                self.assertFalse(empty['exists'])
+                self.assertEqual(empty['lines'], [])
+                self.assertFalse((self.root / 'logs').exists())
+
+                service = OpeningAuctionService(
+                    self.root / 'data', settings, lambda: self.current, self.context, provider=self.provider)
+                rec_id = service.repository.create_daily_record('evening_summary', '2026-12-04', self.current.isoformat())
+                service.repository.update_daily_record(
+                    record_id=rec_id, status='success', reason='', finished_at=self.current.isoformat(),
+                    payload={'trade_date': '2026-12-04', 'scoring': {
+                        'market_sentiment': {'score': 64.0, 'tier': '正常', 'position_multiplier': 1.0},
+                        'candidates': [{'thscode': '600101.SH', 'name': '接力核心', 'tier': 'A', 'score': 82.0, 'continue_day_cnt': 2, 'sector_name': '算力'}],
+                        'sector_scan_pools': [],
+                    }},
+                    result={'summary': '晚间复盘', 'watch_symbols': ['600101.SH'], 'report_only': False},
+                )
+                self.monday()
+                with patch('market_trading_bot.log.StrategyLogger.datetime') as mock_dt:
+                    mock_dt.fromtimestamp.return_value = self.current
+                    service.run_stage('opening_auction')
+                res = client.get('/api/opening-auction/logs/2026-12-07').json()
+                self.assertTrue(res['exists'])
+                self.assertTrue(any('早盘集合竞价采集开始' in line for line in res['lines']))
+                self.assertTrue(any('strategy=v1' in line for line in res['lines']))
+                self.assertTrue(any('strategy=v2' in line for line in res['lines']))
+            finally:
+                client.close()

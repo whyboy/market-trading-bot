@@ -2,7 +2,11 @@
 import logging
 import math
 import re
+import time as time_module
+from contextlib import contextmanager
 from datetime import date, datetime, time
+from market_trading_bot.log.LoggingConfig import create_formatter
+from market_trading_bot.log.StrategyLogger import StrategyLogger
 from market_trading_bot.market.MarketProvider import MarketProvider, SHANGHAI
 from market_trading_bot.repository.OpeningAuctionRepository import OpeningAuctionRepository
 from market_trading_bot.strategy.opening_auction.EveningMarketSummary import EveningMarketSummary
@@ -11,12 +15,14 @@ from market_trading_bot.strategy.opening_auction.EveningScoringEngine import Eve
 from market_trading_bot.strategy.opening_auction.FuyaoMcpClient import FuyaoMcpClient
 from market_trading_bot.strategy.opening_auction.OpeningAuctionStrategy_v1 import OpeningAuctionStrategy_v1
 from market_trading_bot.strategy.opening_auction.OpeningAuctionStrategy_v2 import OpeningAuctionStrategy_v2
+from pathlib import Path
 
 LOGGER = logging.getLogger(__name__)
 
 
 class OpeningAuctionService:
     def __init__(self, directory, settings, now=None, calendar_context=None, provider=None, strategies=None, stop_event=None, reporter=None):
+        self.data_directory = Path(directory)
         self.repository = OpeningAuctionRepository(directory)
         self.settings = settings
         self.config = settings.get('opening_auction', {})
@@ -97,65 +103,82 @@ class OpeningAuctionService:
             return
         source_id = None
         payload = None
-        try:
-            context = self.get_trading_day(day)
-            if not context['is_trading_day']:
-                self._finish(record_id, 'skipped', '休市日，不重复使用上一交易日行情')
-                return
-            if kind == 'opening_auction' and current.time() >= self.opening_auction_deadline:
-                self._finish(record_id, 'missed', '已过竞价分析窗口，不补采开盘后的数据')
-                return
-            if kind == 'evening_summary':
-                if not self.provider.is_configured():
-                    self._finish(record_id, 'missing_configuration', '未配置同花顺 API Key')
+        with self._stage_logging():
+            try:
+                context = self.get_trading_day(day)
+                if not context['is_trading_day']:
+                    self._finish(record_id, 'skipped', '休市日，不重复使用上一交易日行情')
                     return
-                previous_day = context['previous_trading_day'].isoformat()
-                previous_record = self.repository.get_daily_record('evening_summary', previous_day)
-                previous_limit_up_codes = self._extract_limit_up_codes(previous_record)
-                payload = self.provider.collect_evening_summary(day)
-                summary = EveningMarketSummary().build(day.isoformat(), payload, previous_day=previous_day)
-                scoring = EveningScoringEngine().score(
-                    day.isoformat(), summary, payload, previous_limit_up_codes=previous_limit_up_codes)
-                self.repository.save_evening_data(record_id, payload, summary, self.now().isoformat(), scoring=scoring)
-                self._generate_evening_report(record_id, day.isoformat())
-                return
-            else:
-                previous = context['previous_trading_day'].isoformat()
-                source = self.repository.get_daily_record('evening_summary', previous)
-                source_id = source['id'] if source else None
-                if source is None or source['status'] != 'success':
-                    reason = '上一交易日复盘尚未就绪，等待复盘规则或数据' if source else '缺少上一交易日复盘，不使用更早的结果代替'
-                    self._finish(record_id, 'blocked', reason, source=source_id)
+                if kind == 'opening_auction' and current.time() >= self.opening_auction_deadline:
+                    self._finish(record_id, 'missed', '已过竞价分析窗口，不补采开盘后的数据')
                     return
-                if source['result'] and source['result'].get('report_only'):
-                    self._finish(record_id, 'blocked', '晚间报告仅作事实解释，未生成早盘观察池', source=source_id)
+                if kind == 'evening_summary':
+                    if not self.provider.is_configured():
+                        self._finish(record_id, 'missing_configuration', '未配置同花顺 API Key')
+                        return
+                    previous_day = context['previous_trading_day'].isoformat()
+                    previous_record = self.repository.get_daily_record('evening_summary', previous_day)
+                    previous_limit_up_codes = self._extract_limit_up_codes(previous_record)
+                    LOGGER.info('晚间复盘采集开始 day=%s', day.isoformat())
+                    started = time_module.monotonic()
+                    payload = self.provider.collect_evening_summary(day)
+                    LOGGER.info('晚间复盘采集完成 day=%s elapsed=%.2fs', day.isoformat(), time_module.monotonic() - started)
+                    summary = EveningMarketSummary().build(day.isoformat(), payload, previous_day=previous_day)
+                    scoring = EveningScoringEngine().score(
+                        day.isoformat(), summary, payload, previous_limit_up_codes=previous_limit_up_codes)
+                    sentiment = scoring.get('market_sentiment') or {}
+                    LOGGER.info(
+                        '晚间量化评分完成 day=%s sentiment=%s tier=%s A=%s B=%s C=%s v2_sectors=%s',
+                        day.isoformat(), sentiment.get('score'), sentiment.get('tier'),
+                        scoring['summary_counts']['A'], scoring['summary_counts']['B'],
+                        scoring['summary_counts']['C'], len(scoring.get('sector_scan_pools') or []),
+                    )
+                    self.repository.save_evening_data(record_id, payload, summary, self.now().isoformat(), scoring=scoring)
+                    self._generate_evening_report(record_id, day.isoformat())
                     return
-                symbols = self._validate_symbols(source['watch_symbols'])
-                if not self.provider.is_configured():
-                    self._finish(record_id, 'missing_configuration', '未配置同花顺 API Key', source=source_id)
-                    return
-                payload = self.provider.collect_opening_auction(day, symbols) if symbols else {
-                    'trade_date': day.isoformat(), 'ready': True, 'batches': [], 'reason': '复盘观察范围为空'}
-                self.repository.save_raw_data(record_id, payload, self.now().isoformat())
-                if self.now().date() != day or self.now().time() >= self.opening_auction_deadline:
-                    self._finish(record_id, 'missed', '竞价采集完成时已超过分析窗口，不生成选股结果', payload, source=source_id)
-                    return
-                if payload.get('ready') is not True:
-                    self._finish(record_id, 'data_not_ready', '竞价终态尚未就绪或标的不完整，窗口内等待重试', payload, source=source_id)
-                    return
-                result = self._run_auction_strategies(day.isoformat(), source, payload)
-                if result is None:
-                    self._finish(record_id, 'awaiting_rules', '竞价数据已保存，选股规则待定义', payload, source=source_id)
-                    return
-            if kind == 'opening_auction':
-                self._validate_symbols([stock if isinstance(stock, str) else stock['symbol']
-                                        for stock in result['selected_stocks']])
-            result['rules_version'] = self.rules_version
-            self._finish(record_id, 'success', payload=payload, result=result, source=source_id)
-        except Exception as exc:
-            # 不保存或打印第三方异常原文：HTTP异常/响应中可能带鉴权或账户信息。
-            LOGGER.warning('集合竞价阶段执行失败: kind=%s day=%s error_type=%s', kind, day.isoformat(), type(exc).__name__)
-            self._finish(record_id, 'failed', '日历、数据采集或规则执行失败；未产生有效结果', payload, source=source_id)
+                else:
+                    previous = context['previous_trading_day'].isoformat()
+                    source = self.repository.get_daily_record('evening_summary', previous)
+                    source_id = source['id'] if source else None
+                    if source is None or source['status'] != 'success':
+                        reason = '上一交易日复盘尚未就绪，等待复盘规则或数据' if source else '缺少上一交易日复盘，不使用更早的结果代替'
+                        self._finish(record_id, 'blocked', reason, source=source_id)
+                        return
+                    if source['result'] and source['result'].get('report_only'):
+                        self._finish(record_id, 'blocked', '晚间报告仅作事实解释，未生成早盘观察池', source=source_id)
+                        return
+                    symbols = self._validate_symbols(source['watch_symbols'])
+                    if not self.provider.is_configured():
+                        self._finish(record_id, 'missing_configuration', '未配置同花顺 API Key', source=source_id)
+                        return
+                    LOGGER.info('早盘集合竞价采集开始 day=%s symbols=%s', day.isoformat(), len(symbols))
+                    started = time_module.monotonic()
+                    payload = self.provider.collect_opening_auction(day, symbols) if symbols else {
+                        'trade_date': day.isoformat(), 'ready': True, 'batches': [], 'reason': '复盘观察范围为空'}
+                    LOGGER.info(
+                        '早盘集合竞价采集完成 day=%s ready=%s elapsed=%.2fs',
+                        day.isoformat(), payload.get('ready'), time_module.monotonic() - started,
+                    )
+                    self.repository.save_raw_data(record_id, payload, self.now().isoformat())
+                    if self.now().date() != day or self.now().time() >= self.opening_auction_deadline:
+                        self._finish(record_id, 'missed', '竞价采集完成时已超过分析窗口，不生成选股结果', payload, source=source_id)
+                        return
+                    if payload.get('ready') is not True:
+                        self._finish(record_id, 'data_not_ready', '竞价终态尚未就绪或标的不完整，窗口内等待重试', payload, source=source_id)
+                        return
+                    result = self._run_auction_strategies(day.isoformat(), source, payload)
+                    if result is None:
+                        self._finish(record_id, 'awaiting_rules', '竞价数据已保存，选股规则待定义', payload, source=source_id)
+                        return
+                if kind == 'opening_auction':
+                    self._validate_symbols([stock if isinstance(stock, str) else stock['symbol']
+                                            for stock in result['selected_stocks']])
+                result['rules_version'] = self.rules_version
+                self._finish(record_id, 'success', payload=payload, result=result, source=source_id)
+            except Exception as exc:
+                # 不保存或打印第三方异常原文：HTTP异常/响应中可能带鉴权或账户信息。
+                LOGGER.warning('集合竞价阶段执行失败: kind=%s day=%s error_type=%s', kind, day.isoformat(), type(exc).__name__)
+                self._finish(record_id, 'failed', '日历、数据采集或规则执行失败；未产生有效结果', payload, source=source_id)
 
     def generate_evening_report(self, day):
         """基于已落盘事实摘要生成晚间报告；不重新请求 MCP 或覆盖成功报告。"""
@@ -331,6 +354,10 @@ class OpeningAuctionService:
             sid = output.get('strategy_id') or getattr(strategy, 'strategy_id', 'v1')
             strategies_output[sid] = output
             summaries.append(output['summary'])
+            LOGGER.info(
+                '早盘策略筛选完成 day=%s strategy=%s hits=%s',
+                trade_date, sid, len(output['selected_stocks']),
+            )
             for stock in output['selected_stocks']:
                 if isinstance(stock, str):
                     selected_stocks.append({'symbol': stock, 'strategy_id': sid})
@@ -346,6 +373,45 @@ class OpeningAuctionService:
             'strategies': strategies_output,
             'report_only': False,
         }
+
+    def read_logs(self, day):
+        """只读读取指定日期的集合竞价运行日志，不创建目录或文件。"""
+        log_cfg = self.settings.get('logging') or {}
+        log_dir = log_cfg.get('directory', 'logs')
+        path = self.data_directory.parent / log_dir / 'opening_auction' / f'{day.isoformat()}.log'
+        if not path.is_file():
+            return {'day': day.isoformat(), 'exists': False, 'lines': []}
+        text = path.read_text(encoding='utf-8', errors='replace')
+        return {'day': day.isoformat(), 'exists': True, 'lines': text.splitlines()}
+
+    @contextmanager
+    def _stage_logging(self):
+        """在执行阶段期间临时挂载 StrategyLogger，将日志落盘至 logs/opening_auction/YYYY-MM-DD.log。"""
+        log_cfg = self.settings.get('logging') or {}
+        if not log_cfg.get('directory') or not log_cfg.get('retention_dates'):
+            yield
+            return
+        log_dir = self.data_directory.parent / log_cfg['directory'] / 'opening_auction'
+        handler = StrategyLogger(log_dir, log_cfg['retention_dates'])
+        handler.setFormatter(create_formatter(log_cfg))
+        targets = (
+            logging.getLogger('market_trading_bot.service.OpeningAuctionService'),
+            logging.getLogger('market_trading_bot.strategy.opening_auction'),
+        )
+        level = getattr(logging, str(log_cfg.get('level', 'INFO')).upper(), logging.INFO)
+        previous_levels = {}
+        for logger in targets:
+            previous_levels[logger] = logger.level
+            if logger.level == logging.NOTSET or logger.level > level:
+                logger.setLevel(level)
+            logger.addHandler(handler)
+        try:
+            yield
+        finally:
+            for logger in targets:
+                logger.removeHandler(handler)
+                logger.setLevel(previous_levels[logger])
+            handler.close()
 
     def _collect_watch_symbols(self, payload):
         """由 Python 确定性汇总 V1/V2 次日早盘需要拉取竞价的代码并去重，绝不采信模型输出。"""
