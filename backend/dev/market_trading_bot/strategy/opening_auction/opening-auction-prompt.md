@@ -60,6 +60,19 @@ PY
 | `collect_index_history(symbol, day)` | `get_a_share_index_prices_historical`，最近 40 个自然日日线 |
 | `collect_opening_auction(day, symbols)` | `get_a_share_auction_snapshot` |
 | `collect_daily_prices(symbol, start_day, end_day)` | `get_a_share_prices_historical`，读取不复权日线 |
+| `collect_daily_prices_batch(symbols, start_day, end_day, adjust='forward')` | `get_a_share_prices_historical_batch`，按 10 只分批读取个股日线 |
+| `collect_limit_up_statistics(day=None)` | `get_a_share_special_data_limit_up_statistics`，封板率与连板晋级率 |
+| `collect_stock_sectors(symbols, sector_type=None)` | `get_a_share_index_constituents_ths_index_list_by_stock`，按 100 只分批查所属板块 |
+| `collect_index_constituents(symbol)` | `get_a_share_index_constituents_ths_stock_list`，单个板块/指数成分股 |
+| `collect_index_snapshots(symbols)` | `get_a_share_index_prices_snapshot`，按 100 只分批查指数/板块快照 |
+| `collect_index_history_batch(symbols, start_day, end_day)` | `get_a_share_index_prices_historical_batch`，按 10 只分批查指数/板块日线 |
+| `collect_hot_stocks(period='day', limit=30)` | `get_a_share_special_data_hot_stock_list`，同花顺热股榜 |
+| `collect_hot_stock_rank_trend(symbol, start_day, end_day)` | `get_a_share_special_data_hot_stock_rank_trend`，个股热榜排名走势 |
+| `collect_dragon_tiger_list(day=None, board_type='all')` | `get_a_share_special_data_dragon_tiger_list`，龙虎榜榜单 |
+| `collect_dragon_tiger_institution(symbol, day=None, range_days=None)` | `get_a_share_special_data_dragon_tiger_stock_institution`，个股龙虎榜机构明细 |
+| `collect_abnormal_monitors(state='current', size=30, max_pages=20)` | `get_a_share_special_data_abnormal_monitor_list`，分页查询重点异动监控 |
+| `collect_stock_anomalies(symbols)` | `get_a_share_special_data_anomaly_analysis_stock`，按 50 只分批查个股异动原因 |
+| `collect_auction_benchmark(day=None)` | `get_a_share_auction_short_term_benchmark`，短线风向标竞价基准 |
 
 晚间采集校验股票池分页总数及代码唯一性；竞价采集按最多100个代码分批，请求 `stage=final`，仅在返回终态就绪且标的完整时标记 `ready=True`。`day` 用于竞价采集结果的日期标记，不作为历史竞价查询参数。
 
