@@ -74,6 +74,23 @@ class EveningReportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.service.generate_evening_report(date(2026, 12, 4))
 
+    def test_retry_rebuilds_legacy_facts_from_archive_without_refetch(self):
+        payload = evening_payload()
+        for name in ('limit_up_pool', 'limit_down_pool', 'limit_break_pool'):
+            payload['sources'][name]['pages'][0]['data']['timestamp'] += 86400000
+        record_id = self.service.repository.create_daily_record('evening_summary', '2026-12-04', self.current.isoformat())
+        legacy = {'version': 'evening-facts-v1', 'sentiment': {'limit_up_count': None},
+                  'indices': [{'close': None}]}
+        self.service.repository.save_evening_data(record_id, payload, legacy, self.current.isoformat())
+        self.service.repository.update_daily_record(record_id, 'analysis_failed', '旧错误', self.current.isoformat())
+        row = self.service.generate_evening_report(date(2026, 12, 4))
+        self.assertEqual(row['status'], 'success')
+        self.assertEqual(row['payload']['market_summary']['sentiment']['limit_up_count'], 3)
+        self.assertEqual(row['payload']['market_summary']['version'], 'evening-facts-v2')
+        self.provider.collect_evening_summary.assert_not_called()
+        self.reporter.generate.assert_called_once_with(row['raw_markdown'], '2026-12-04')
+        self.assertEqual(self.service.repository.read_evening_source('2026-12-04'), payload)
+
     def test_interrupted_record_with_saved_facts_can_be_regenerated(self):
         record_id = self.service.repository.create_daily_record('evening_summary', '2026-12-04', self.current.isoformat())
         self.service.repository.save_evening_data(record_id, evening_payload(),

@@ -1,0 +1,8 @@
+# 与主 compose.yaml 合并；宿主机服务只监听 Docker bridge 地址。
+services:
+  trading:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      CODEX_REPORT_URL: http://host.docker.internal:8093/report
+      CODEX_REPORT_TOKEN: ${CODEX_REPORT_TOKEN:?请设置宿主机报告服务令牌}

@@ -367,9 +367,21 @@ class OpeningAuctionService:
             if record is None or not record.get('raw_markdown'):
                 raise ValueError('缺少已落盘摘要')
             summary = record['payload']['market_summary']
+            if summary.get('version') == 'evening-facts-v1':
+                # 升级旧失败记录：只重算本地归档，不重复请求行情接口。
+                original = self.repository.read_evening_source(day)
+                previous_day = summary.get('previous_trading_day')
+                summary = EveningMarketSummary().build(day, original, previous_day=previous_day)
+                previous = self.repository.get_daily_record('evening_summary', previous_day) if previous_day else None
+                scoring = EveningScoringEngine().score(day, summary, original,
+                    previous_limit_up_codes=self._extract_limit_up_codes(previous))
+                self.repository.save_evening_data(record_id, original, summary, self.now().isoformat(), scoring=scoring)
+                record = self.repository.get_daily_record('evening_summary', day)
             if (summary['sentiment']['limit_up_count'] is None and
                     not any(item['close'] is not None for item in summary['indices'])):
-                raise ValueError('没有可分析的目标交易日行情')
+                LOGGER.warning('晚间报告缺少有效行情: day=%s', day)
+                self._finish(record_id, 'analysis_failed', '目标交易日行情不足：涨停统计和指数收盘价均缺失，请重新采集行情后生成报告')
+                return
             result = self.reporter.generate(record['raw_markdown'], day)
             # 决策字段始终由程序根据确定性评分设置，模型不能生成观察池或修改统计。
             watch_symbols = self._collect_watch_symbols(record['payload'])
@@ -383,9 +395,15 @@ class OpeningAuctionService:
         except FileNotFoundError as exc:
             LOGGER.warning('晚间报告跳过(缺少执行环境或文件): day=%s filename=%s', day, exc.filename)
             self._finish(record_id, 'awaiting_analysis', '行情摘要已保存，运行环境未安装 Codex CLI')
+        except EveningReport.Error as exc:
+            LOGGER.warning('晚间报告服务失败: day=%s reason=%s', day, exc)
+            self._finish(record_id, 'analysis_failed', str(exc))
+        except ValueError:
+            LOGGER.warning('晚间报告输入或输出格式错误: day=%s', day)
+            self._finish(record_id, 'analysis_failed', '报告输入或输出格式不合格，请检查摘要及报告服务日志')
         except Exception as exc:
             LOGGER.warning('晚间报告生成失败: day=%s error_type=%s', day, type(exc).__name__)
-            self._finish(record_id, 'analysis_failed', '行情摘要已保存；报告生成失败，请检查 Codex 登录、额度或输出格式后重试')
+            self._finish(record_id, 'analysis_failed', '行情摘要已保存；报告服务执行失败，请检查宿主机服务连接、Codex 登录、额度或超时日志后重试')
 
     def _finish(self, record_id, status, reason='', payload=None, result=None, source=None):
         """记录阶段结束时间并保存结果及前序复盘关联。"""

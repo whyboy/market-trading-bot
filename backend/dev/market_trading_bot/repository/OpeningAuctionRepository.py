@@ -65,6 +65,17 @@ class OpeningAuctionRepository:
                                 'INSERT OR IGNORE INTO stock_performance(selection_date,strategy_id,symbol,day_offset) VALUES (?,?,?,?)',
                                 (record['trade_date'], 'evening_ab', candidate['thscode'], offset))
 
+    def read_evening_source(self, day):
+        """按校验过的交易日读取原始归档，不接收外部文件路径。"""
+        date.fromisoformat(day)
+        try:
+            payload = json.loads(self._path(day, 'evening_raw.json').read_text(encoding='utf-8'))
+        except FileNotFoundError:
+            raise ValueError('原始行情归档缺失，无法重算摘要') from None
+        if not isinstance(payload, dict) or payload.get('trade_date') != day:
+            raise ValueError('原始归档日期不匹配')
+        return payload
+
     def restart_evening_analysis(self, day, started_at):
         """仅认领失败、等待分析或中断且已有摘要的记录，避免重新采集。"""
         with closing(self._connect()) as connection, connection:

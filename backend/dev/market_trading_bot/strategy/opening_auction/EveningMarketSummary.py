@@ -6,7 +6,7 @@ from market_trading_bot.market.MarketProvider import SHANGHAI
 
 
 class EveningMarketSummary:
-    version = 'evening-facts-v1'
+    version = 'evening-facts-v2'
     index_names = {'000001.SH': '上证指数', '399001.SZ': '深证成指', '399006.SZ': '创业板指'}
 
     def build(self, day, payload, previous_day=None):
@@ -31,7 +31,8 @@ class EveningMarketSummary:
         indices = self._indices(sources.get('indices', {}), day, warnings, previous_day)
         breadth = self._breadth(sources.get('market_snapshot'), day, warnings)
         warnings.extend(payload.get('collection_warnings', []))
-        return {'version': self.version, 'trade_date': day, 'indices': indices, 'breadth': breadth,
+        return {'version': self.version, 'trade_date': day, 'previous_trading_day': previous_day,
+                'indices': indices, 'breadth': breadth,
                 'sentiment': {'limit_up_count': len(up) if up is not None else None,
                               'limit_down_count': len(down) if down is not None else None,
                               'limit_break_count': len(broken) if broken is not None else None,
@@ -62,8 +63,8 @@ class EveningMarketSummary:
         if not isinstance(source, dict) or not isinstance(source.get('pages'), list) or not source['pages']:
             return None
         pages = source['pages']
-        if any(self._day(page.get('data', {}).get('timestamp')) != day or
-               self._day(page.get('arguments', {}).get('date_ms')) != day for page in pages):
+        # 历史股票池由 date_ms 指定日期；timestamp 是响应生成时间。
+        if any(self._day(page.get('arguments', {}).get('date_ms')) != day for page in pages):
             return None
         rows = [row for page in pages for row in page['data'].get('item', [])]
         total = pages[0]['data'].get('pagination', {}).get('total')

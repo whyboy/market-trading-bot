@@ -3,6 +3,7 @@ import math
 from collections import Counter, defaultdict
 from datetime import datetime
 from market_trading_bot.market.MarketProvider import SHANGHAI
+from market_trading_bot.strategy.opening_auction.EveningMarketSummary import EveningMarketSummary
 
 
 class EveningScoringEngine:
@@ -522,10 +523,8 @@ class EveningScoringEngine:
         return {row['thscode']: row for page in pages for row in page.get('data', {}).get('item', []) if row.get('thscode')}
 
     def _limit_up_rows(self, source, day):
-        pages = source.get('pages', []) if isinstance(source, dict) else []
-        if not pages or any(self._day(page.get('data', {}).get('timestamp')) != day for page in pages):
-            return []
-        return [row for page in pages for row in page.get('data', {}).get('item', []) if row.get('thscode')]
+        # 与事实摘要共用日期、完整性和去重校验，避免评分采用不同口径。
+        return EveningMarketSummary()._pool(source, day) or []
 
     def _yesterday_limit_up_premium(self, previous_codes, snapshot_map):
         if not previous_codes or not snapshot_map:

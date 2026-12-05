@@ -4,6 +4,7 @@ import unittest
 from datetime import datetime
 from market_trading_bot.market.MarketProvider import SHANGHAI
 from market_trading_bot.strategy.opening_auction.EveningMarketSummary import EveningMarketSummary
+from market_trading_bot.strategy.opening_auction.EveningScoringEngine import EveningScoringEngine
 
 
 def evening_payload():
@@ -65,10 +66,18 @@ class EveningMarketSummaryTests(unittest.TestCase):
             elif mutation == 'incomplete':
                 page['pagination']['total'] = 4
             else:
-                page['timestamp'] -= 86400000
+                payload['sources']['limit_up_pool']['pages'][0]['arguments']['date_ms'] -= 86400000
             result = EveningMarketSummary().build('2026-12-04', payload)
             self.assertIsNone(result['sentiment']['limit_up_count'])
             self.assertIsNone(result['sentiment']['break_rate_pct'])
+
+    def test_historical_pool_response_time_is_not_trade_date(self):
+        payload = evening_payload()
+        for name in ('limit_up_pool', 'limit_down_pool', 'limit_break_pool'):
+            payload['sources'][name]['pages'][0]['data']['timestamp'] += 86400000
+        result = EveningMarketSummary().build('2026-12-04', payload)
+        self.assertEqual(result['sentiment']['limit_up_count'], 3)
+        self.assertEqual(len(EveningScoringEngine()._limit_up_rows(payload['sources']['limit_up_pool'], '2026-12-04')), 3)
 
     def test_stale_indices_and_market_breadth_are_not_today(self):
         payload = evening_payload()
