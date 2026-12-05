@@ -495,12 +495,6 @@ docker compose exec trading codex login status
 
 默认 Docker 镜像仅提供 Python 服务和前端，Codex 由部署环境准备；CLI 尚未配置时仍会采集行情和保存统计，报告处于等待生成状态。
 
-缺少 CLI 时记录 `awaiting_analysis`，生成超时、未登录或输出不合格时记录 `analysis_failed`，服务中途重启时标记为 `interrupted`。统计摘要与原始响应均会保留，页面继续显示统计。修复运行环境后，按实际行情日期重试已有摘要（支持 `analysis_failed`、`awaiting_analysis`、`interrupted`），不重新请求 MCP、不覆盖成功报告：
+缺少 CLI 时记录 `awaiting_analysis`，生成超时、未登录或输出不合格时记录 `analysis_failed`，服务中途重启时标记为 `interrupted`。统计摘要与原始响应均会保留，页面继续显示统计。
 
-```bash
-# 本机
-PYTHONPATH=backend/dev python -m market_trading_bot.strategy.opening_auction.generate_evening_report 2026-12-04
-
-# Docker：容器已配置 Codex CLI 和登录后
-docker compose exec trading python -m market_trading_bot.strategy.opening_auction.generate_evening_report 2026-12-04
-```
+服务部署或重启时会自动检查**最新一个应出晚间报告的交易日**（交易日 23:00 之后为当天，否则为上一交易日）：若尚无记录则自动补采行情并生成报告；若已有事实摘要但报告未成功（`analysis_failed`、`awaiting_analysis`、`interrupted`），则直接基于已有摘要补生成报告，不重复采集 MCP、也不覆盖已成功的报告。不再提供单独的手动命令行脚本。

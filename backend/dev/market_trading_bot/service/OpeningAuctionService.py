@@ -50,16 +50,34 @@ class OpeningAuctionService:
                       id='_opening_auction_performance', coalesce=True, max_instances=1, misfire_grace_time=300)
 
     def recover_today(self):
-        """重启只补当天尚有意义的阶段，绝不在开盘后补采竞价。"""
+        """启动时自动补齐最新应出晚间报告的交易日；绝不在开盘后补采竞价。"""
         if not self.enabled:
             return
         current = self.now()
-        if current.time() >= self.evening_summary_time:
-            self.run_stage('evening_summary')
+        self._recover_latest_evening_report(current)
         if current.time() >= self.opening_auction_time:
             self.run_stage('opening_auction')
         if current.time() >= time(15, 15):
             self.refresh_performance()
+
+    def _recover_latest_evening_report(self, current):
+        """检查最新应出晚间报告的交易日：无记录则补采生成，已有摘要未成功则补生成。"""
+        try:
+            context = self.get_trading_day(current.date())
+        except Exception as exc:
+            LOGGER.warning('启动检查晚间报告跳过(交易日历不可用): day=%s error_type=%s',
+                           current.date().isoformat(), type(exc).__name__)
+            return
+        target_day = (current.date() if context['is_trading_day'] and current.time() >= self.evening_summary_time
+                      else context['previous_trading_day'])
+        record = self.repository.get_daily_record('evening_summary', target_day.isoformat())
+        if record and record['status'] == 'success':
+            return
+        if record and record['raw_data_path'] and record['status'] in ('analysis_failed', 'awaiting_analysis', 'interrupted'):
+            self.generate_evening_report(target_day)
+            return
+        if record is None or (not record['raw_data_path'] and record['status'] in ('failed', 'missing_configuration', 'interrupted')):
+            self.run_stage('evening_summary', retry=record is not None, target_day=target_day)
 
     def retry_opening_auction(self):
         """仅重试当天因竞价数据未就绪而暂停的选股任务。"""
@@ -68,16 +86,16 @@ class OpeningAuctionService:
         if record and record['status'] == 'data_not_ready':
             self.run_stage('opening_auction', retry=True)
 
-    def run_stage(self, kind, retry=False):
+    def run_stage(self, kind, retry=False, target_day=None):
         """按交易日和时间窗口执行复盘或竞价选股，并保存阶段结果。"""
         if kind not in ('evening_summary', 'opening_auction'):
             raise ValueError('未知的复盘阶段')
         if not self.enabled or (self.stop_event and self.stop_event.is_set()):
             return
         current = self.now()
-        day = current.date()
+        day = target_day if (kind == 'evening_summary' and target_day is not None) else current.date()
         due = self.evening_summary_time if kind == 'evening_summary' else self.opening_auction_time
-        if current.time() < due:
+        if target_day is None and current.time() < due:
             return
         record_id = self.repository.create_daily_record(kind, day.isoformat(), current.isoformat(), retry)
         if record_id is None:

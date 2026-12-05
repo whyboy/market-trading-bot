@@ -162,3 +162,49 @@ class EveningReportTests(unittest.TestCase):
         row = self.service.get_evening_summary(date(2026, 12, 4))['record']
         self.assertEqual(row['status'], 'success')
         self.assertIn(reason, [item['name'] for item in row['payload']['market_summary']['themes']])
+
+    def test_startup_recovers_previous_trading_day_report_on_weekend_or_before_evening_time(self):
+        days = [date(2026, 12, 3), date(2026, 12, 4), date(2026, 12, 7)]
+        self.current = datetime(2026, 12, 5, 10, 30, tzinfo=SHANGHAI)
+        self.service.calendar_context = lambda: None
+        with patch('market_trading_bot.service.OpeningAuctionService.MarketProvider') as market:
+            market.return_value.trading_calendar.return_value = days
+            self.service.recover_today()
+            row = self.service.get_evening_summary(date(2026, 12, 4))['record']
+            self.assertEqual(row['status'], 'success')
+            self.provider.collect_evening_summary.assert_called_once_with(date(2026, 12, 4))
+            # 再次启动时已有成功报告，不再重复采集或生成。
+            self.service.recover_today()
+            self.provider.collect_evening_summary.assert_called_once()
+            self.reporter.generate.assert_called_once()
+
+    def test_startup_after_evening_time_backfills_today_and_retries_unfinished_without_refetch(self):
+        days = [date(2026, 12, 3), date(2026, 12, 4), date(2026, 12, 7)]
+        self.current = datetime(2026, 12, 4, 23, 10, tzinfo=SHANGHAI)
+        self.service.calendar_context = lambda: None
+        self.reporter.generate.side_effect = RuntimeError('temporary error')
+        with patch('market_trading_bot.service.OpeningAuctionService.MarketProvider') as market:
+            market.return_value.trading_calendar.return_value = days
+            self.service.recover_today()
+            self.assertEqual(self.service.get_evening_summary(date(2026, 12, 4))['record']['status'], 'analysis_failed')
+            self.provider.collect_evening_summary.assert_called_once_with(date(2026, 12, 4))
+            # 次日 10:30 重启：复用已落盘摘要补生成报告，不重复请求 MCP。
+            self.current = datetime(2026, 12, 5, 10, 30, tzinfo=SHANGHAI)
+            self.reporter.generate.side_effect = None
+            self.service.recover_today()
+            self.assertEqual(self.service.get_evening_summary(date(2026, 12, 4))['record']['status'], 'success')
+            self.provider.collect_evening_summary.assert_called_once()
+
+    def test_startup_retries_evening_collection_after_missing_configuration(self):
+        days = [date(2026, 12, 3), date(2026, 12, 4), date(2026, 12, 7)]
+        self.service.calendar_context = lambda: None
+        self.provider.is_configured.return_value = False
+        with patch('market_trading_bot.service.OpeningAuctionService.MarketProvider') as market:
+            market.return_value.trading_calendar.return_value = days
+            self.service.recover_today()
+            self.assertEqual(self.service.get_evening_summary(date(2026, 12, 4))['record']['status'], 'missing_configuration')
+            self.provider.is_configured.return_value = True
+            self.current = datetime(2026, 12, 5, 10, 30, tzinfo=SHANGHAI)
+            self.service.recover_today()
+            self.assertEqual(self.service.get_evening_summary(date(2026, 12, 4))['record']['status'], 'success')
+            self.provider.collect_evening_summary.assert_called_once_with(date(2026, 12, 4))

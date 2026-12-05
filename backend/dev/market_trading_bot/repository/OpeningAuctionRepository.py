@@ -17,7 +17,7 @@ class OpeningAuctionRepository:
         self.database = self.directory / 'opening_auction.sqlite3'
 
     def create_daily_record(self, kind, day, started_at, retry=False):
-        """原子创建阶段记录，仅允许数据未就绪的任务重试。"""
+        """原子创建阶段记录；竞价仅重试 data_not_ready，晚间重启恢复可重试未落盘的失败记录。"""
         if kind not in ('evening_summary', 'opening_auction'):
             raise ValueError('未知的执行阶段')
         date.fromisoformat(day)
@@ -25,7 +25,10 @@ class OpeningAuctionRepository:
             connection.execute('BEGIN IMMEDIATE')
             row = connection.execute('SELECT * FROM daily_records WHERE kind=? AND trade_date=?', (kind, day)).fetchone()
             if row:
-                if not retry or row['status'] != 'data_not_ready':
+                can_retry_auction = kind == 'opening_auction' and row['status'] == 'data_not_ready'
+                can_retry_evening = (kind == 'evening_summary' and not row['raw_data_path']
+                                     and row['status'] in ('failed', 'missing_configuration', 'interrupted'))
+                if not retry or not (can_retry_auction or can_retry_evening):
                     return None
                 connection.execute("UPDATE daily_records SET status='running', reason='', started_at=?, finished_at=NULL WHERE id=?", (started_at, row['id']))
                 return row['id']
