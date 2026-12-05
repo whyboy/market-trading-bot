@@ -11,7 +11,7 @@ from market_trading_bot.market.MarketProvider import SHANGHAI
 from market_trading_bot.repository.OpeningAuctionRepository import OpeningAuctionRepository
 from market_trading_bot.service.OpeningAuctionService import OpeningAuctionService
 from market_trading_bot.strategy.opening_auction.FuyaoMcpClient import FuyaoMcpClient
-from market_trading_bot.strategy.opening_auction.OpeningAuctionStrategy import OpeningAuctionStrategy
+from market_trading_bot.strategy.opening_auction.OpeningAuctionStrategy_v1 import OpeningAuctionStrategy_v1
 from market_trading_bot.TaskScheduler import TaskScheduler
 from pathlib import Path
 from strategy.opening_auction.EveningMarketSummaryTests import evening_payload
@@ -45,14 +45,17 @@ class OpeningAuctionTests(unittest.TestCase):
         self.current = datetime(2026, 12, 7, 9, minute, tzinfo=SHANGHAI)
 
     def enable_rules(self):
-        rules = Mock(spec=OpeningAuctionStrategy)
+        rules = Mock(spec=OpeningAuctionStrategy_v1)
+        rules.strategy_id = 'v1'
+        rules.strategy_name = '涨停接力'
         rules.version = 'test-v1'
-        rules.select_stocks.return_value = {'summary': '测试选股', 'selected_stocks': []}
-        self.service.rules = rules
-        # 竞价测试预置未来确定性选股规则产生的观察池，独立于仅解释事实的 Codex 报告。
+        rules.watch_symbols.return_value = ['600519.SH']
+        rules.select_stocks.return_value = {'strategy_id': 'v1', 'summary': '测试选股', 'selected_stocks': []}
+        self.service.strategies = [rules]
         record_id = self.service.repository.create_daily_record('evening_summary', self.current.date().isoformat(), self.current.isoformat())
         self.service.repository.update_daily_record(record_id=record_id, status='success', reason='',
-            finished_at=self.current.isoformat(), result={'summary': '测试复盘', 'watch_symbols': ['600519.SH']})
+            finished_at=self.current.isoformat(), payload={'trade_date': self.current.date().isoformat()},
+            result={'summary': '测试复盘', 'watch_symbols': ['600519.SH']})
         return rules
 
     def test_read_only_views_do_not_create_database(self):
@@ -85,7 +88,7 @@ class OpeningAuctionTests(unittest.TestCase):
         self.assertEqual(record['status'], 'success')
         self.assertEqual(record['source_evening_summary_id'], source['id'])
         self.provider.collect_opening_auction.assert_called_once_with(date(2026, 12, 7), ['600519.SH'])
-        self.assertEqual(rules.select_stocks.call_args.args[1]['summary'], '测试复盘')
+        self.assertEqual(rules.select_stocks.call_args.args[1]['trade_date'], '2026-12-04')
         self.service.run_stage('opening_auction')
         rules.select_stocks.assert_called_once()
 
@@ -389,3 +392,44 @@ class OpeningAuctionTests(unittest.TestCase):
                 self.assertEqual(client.get('/api/opening-auction/sentiment-history?limit=181').status_code, 422)
             finally:
                 client.close()
+
+    def test_dual_track_v1_v2_morning_auction_and_strategy_performance(self):
+        evening_data = {
+            'trade_date': '2026-12-04',
+            'scoring': {
+                'market_sentiment': {'score': 64.0, 'tier': '正常', 'position_multiplier': 1.0},
+                'candidates': [
+                    {'thscode': '600101.SH', 'name': '接力核心', 'tier': 'A', 'score': 82.0, 'continue_day_cnt': 2, 'sector_name': '顶级算力'},
+                ],
+                'sector_scan_pools': [
+                    {
+                        'sector_code': '885100.TI', 'sector_name': '顶级算力', 'sector_score': 84.0,
+                        'sector_tier': '顶级主线', 'leader_code': '600101.SH', 'leader_name': '接力核心',
+                        'scan_symbols': ['600201.SH'], 'scan_count': 1,
+                    }
+                ],
+            },
+        }
+        record_id = self.service.repository.create_daily_record('evening_summary', '2026-12-04', self.current.isoformat())
+        self.service.repository.update_daily_record(
+            record_id=record_id, status='success', reason='', finished_at=self.current.isoformat(),
+            payload=evening_data, result={'summary': '晚间复盘', 'watch_symbols': ['600101.SH', '600201.SH'], 'report_only': False},
+        )
+        self.provider.collect_opening_auction.return_value = {
+            'trade_date': '2026-12-07', 'ready': True,
+            'batches': [{'data': {'item': [
+                {'thscode': '600101.SH', 'name': '接力核心', 'auction_price': 15.5, 'auction_pct': 3.2,
+                 'auction_amount': 42_000_000, 'auction_volume_ratio': 2.5, 'auction_yesterday_ratio_pct': 8.0, 'auction_unmatched': 1200},
+                {'thscode': '600201.SH', 'name': '算力中军', 'auction_price': 25.0, 'auction_pct': 3.6,
+                 'auction_amount': 60_000_000, 'auction_volume_ratio': 2.8, 'auction_yesterday_ratio_pct': 7.5, 'auction_unmatched': 2500},
+            ]}}],
+        }
+        self.monday()
+        self.service.auction_task.run()
+        row = self.service.repository.get_daily_record('opening_auction', '2026-12-07')
+        self.assertEqual(row['status'], 'success')
+        self.assertEqual(set(row['result']['strategies'].keys()), {'v1', 'v2'})
+        self.assertEqual([item['symbol'] for item in row['result']['strategies']['v1']['selected_stocks']], ['600101.SH'])
+        self.assertEqual([item['symbol'] for item in row['result']['strategies']['v2']['selected_stocks']], ['600201.SH'])
+        perf = self.service.repository.list_performance(selection_date='2026-12-07')
+        self.assertEqual({(item['strategy_id'], item['symbol']) for item in perf}, {('v1', '600101.SH'), ('v2', '600201.SH')})

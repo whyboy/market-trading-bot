@@ -84,17 +84,21 @@ market-trading-bot/
 │   │       ├── task/                      # 调度器管理的一次性任务
 │   │       │   ├── TradingTask.py          # 单次策略执行及状态更新
 │   │       │   ├── DailyAccountSettlementTask.py  # 按配置时间更新估值
-│   │       │   └── DailySummaryTask.py    # 按配置时间汇总并发送日报
+│   │       │   ├── DailySummaryTask.py    # 按配置时间汇总并发送日报
+│   │       │   ├── EveningReviewTask.py   # 23:00 晚间复盘与启动恢复
+│   │       │   ├── OpeningAuctionTask.py  # 09:25 早盘 V1/V2 双轨竞价与重试
+│   │       │   └── PerformanceBackfillTask.py  # 15:15 回填 T..T+3 表现
 │   │       ├── strategy/                  # 策略实现
 │   │       │   ├── etf_rotation/
 │   │       │   │   ├── ETFRotationStrategy.py
 │   │       │   │   └── StrategyData.py      # StrategyData、RankedETF
 │   │       │   └── opening_auction/
-│   │       │       ├── OpeningAuctionStrategy.py
 │   │       │       ├── FuyaoMcpClient.py
 │   │       │       ├── EveningMarketSummary.py
 │   │       │       ├── EveningScoringEngine.py
-│   │       │       ├── CodexEveningReport.py
+│   │       │       ├── EveningReport.py
+│   │       │       ├── OpeningAuctionStrategy_v1.py
+│   │       │       ├── OpeningAuctionStrategy_v2.py
 │   │       │       └── prompt/
 │   │       │           ├── opening-auction-prompt.md
 │   │       │           └── evening-summary-prompt.md

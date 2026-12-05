@@ -11,7 +11,7 @@ from pathlib import Path
 LOGGER = logging.getLogger(__name__)
 
 
-class CodexEveningReport:
+class EveningReport:
     version = 'codex-evening-v2'
 
     def __init__(self, config=None):

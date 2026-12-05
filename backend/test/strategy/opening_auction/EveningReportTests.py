@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from market_trading_bot import app as app_module
 from market_trading_bot.market.MarketProvider import SHANGHAI
 from market_trading_bot.service.OpeningAuctionService import OpeningAuctionService
-from market_trading_bot.strategy.opening_auction.CodexEveningReport import CodexEveningReport
+from market_trading_bot.strategy.opening_auction.EveningReport import EveningReport
 from market_trading_bot.strategy.opening_auction.FuyaoMcpClient import FuyaoMcpClient
 from pathlib import Path
 from strategy.opening_auction.EveningMarketSummaryTests import evening_payload
@@ -25,8 +25,8 @@ class EveningReportTests(unittest.TestCase):
         self.provider.is_configured.return_value = True
         self.provider.collect_evening_summary.return_value = evening_payload()
         self.provider.collect_daily_prices.return_value = []
-        self.reporter = Mock(spec=CodexEveningReport)
-        self.reporter.generate.return_value = {'summary': '报告', 'sections': [], 'watch_symbols': ['600001.SH']}
+        self.reporter = Mock(spec=EveningReport)
+        self.reporter.generate.return_value = {'summary': '报告', 'sections': [], 'watch_symbols': ['600999.SH']}
         self.service = OpeningAuctionService(self.root, {'market': {}}, now=lambda: self.current,
             calendar_context=lambda: {'day': self.current.date(), 'is_trading_day': True,
                 'previous_trading_day': date(2026, 12, 3), 'next_trading_day': date(2026, 12, 7)},
@@ -39,14 +39,14 @@ class EveningReportTests(unittest.TestCase):
         self.assertEqual(row['raw_data_path'], '2026-12-04/2026-12-04_evening_facts.md')
         self.assertEqual(row['analysis_path'], '2026-12-04/2026-12-04_evening_report.md')
         self.assertEqual(row['payload']['source_path'], '2026-12-04/2026-12-04_evening_raw.json')
-        self.assertEqual(row['result']['watch_symbols'], [])
+        self.assertNotIn('600999.SH', row['result']['watch_symbols'])
         self.assertNotIn('market_summary', row['result'])
-        self.assertTrue(row['result']['report_only'])
         self.assertIn('scoring', row['payload'])
         self.assertEqual(row['payload']['scoring']['version'], 'evening-score-v1')
         ab_codes = {item['thscode'] for item in row['payload']['scoring']['candidates'] if item['tier'] in ('A', 'B')}
         tracked = {item['symbol'] for item in self.service.repository.list_performance(selection_date='2026-12-04')}
         self.assertEqual(tracked, ab_codes)
+        self.assertEqual(set(row['result']['watch_symbols']), ab_codes)
         self.reporter.generate.assert_called_once_with(row['raw_markdown'], '2026-12-04')
         self.assertNotIn('pages', row['payload'])
         original = self.root / 'opening_auction' / row['payload']['source_path']
@@ -102,6 +102,7 @@ class EveningReportTests(unittest.TestCase):
             self.assertEqual(client.post('/api/opening-auction/evening-summary').status_code, 405)
 
     def test_report_only_result_never_becomes_an_auction_pool(self):
+        self.service.strategies = []
         self.service.run_stage('evening_summary')
         self.current = datetime(2026, 12, 7, 9, 25, tzinfo=SHANGHAI)
         self.service.calendar_context = lambda: {'day': self.current.date(), 'is_trading_day': True,
@@ -128,8 +129,8 @@ class EveningReportTests(unittest.TestCase):
             mock.__exit__ = Mock(return_value=False)
             mock.communicate.side_effect = lambda prompt, timeout: self.assertEqual(timeout, 45)
             return mock
-        with patch('market_trading_bot.strategy.opening_auction.CodexEveningReport.subprocess.Popen', side_effect=process):
-            result = CodexEveningReport({'model': 'configured-model', 'timeout_seconds': 45}).generate('摘要事实', '2026-12-04')
+        with patch('market_trading_bot.strategy.opening_auction.EveningReport.subprocess.Popen', side_effect=process):
+            result = EveningReport({'model': 'configured-model', 'timeout_seconds': 45}).generate('摘要事实', '2026-12-04')
             self.assertEqual(len(result['sections']), 6)
             self.assertTrue(result['report_only'])
             self.assertEqual(result['watch_symbols'], [])
@@ -139,13 +140,13 @@ class EveningReportTests(unittest.TestCase):
         process = Mock()
         process.pid = 123
         process.communicate.side_effect = [subprocess.TimeoutExpired('codex', 1), None]
-        with patch('market_trading_bot.strategy.opening_auction.CodexEveningReport.subprocess.Popen', return_value=process), \
-                patch('market_trading_bot.strategy.opening_auction.CodexEveningReport.os.killpg') as kill:
+        with patch('market_trading_bot.strategy.opening_auction.EveningReport.subprocess.Popen', return_value=process), \
+                patch('market_trading_bot.strategy.opening_auction.EveningReport.os.killpg') as kill:
             with self.assertRaisesRegex(RuntimeError, '超时'):
-                CodexEveningReport({'timeout_seconds': 1}).generate('事实', '2026-12-04')
+                EveningReport({'timeout_seconds': 1}).generate('事实', '2026-12-04')
             kill.assert_called_once()
         with self.assertRaises(ValueError):
-            CodexEveningReport().generate('', '2026-12-04')
+            EveningReport().generate('', '2026-12-04')
 
     def test_invalid_codex_output_never_becomes_a_report(self):
         for content in ('not-json', '{"sections":[]}', '{"sections":[null,null,null,null,null]}'):
@@ -155,9 +156,9 @@ class EveningReportTests(unittest.TestCase):
                 mock.returncode = 0
                 return mock
             with self.subTest(content=content), \
-                    patch('market_trading_bot.strategy.opening_auction.CodexEveningReport.subprocess.Popen', side_effect=process):
+                    patch('market_trading_bot.strategy.opening_auction.EveningReport.subprocess.Popen', side_effect=process):
                 with self.assertRaises(ValueError):
-                    CodexEveningReport().generate('事实摘要', '2026-12-04')
+                    EveningReport().generate('事实摘要', '2026-12-04')
 
     def test_third_party_section_markers_do_not_break_raw_archive(self):
         payload = evening_payload()

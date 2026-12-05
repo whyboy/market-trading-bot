@@ -5,50 +5,75 @@ import re
 from datetime import date, datetime, time
 from market_trading_bot.market.MarketProvider import MarketProvider, SHANGHAI
 from market_trading_bot.repository.OpeningAuctionRepository import OpeningAuctionRepository
-from market_trading_bot.strategy.opening_auction.CodexEveningReport import CodexEveningReport
 from market_trading_bot.strategy.opening_auction.EveningMarketSummary import EveningMarketSummary
+from market_trading_bot.strategy.opening_auction.EveningReport import EveningReport
 from market_trading_bot.strategy.opening_auction.EveningScoringEngine import EveningScoringEngine
 from market_trading_bot.strategy.opening_auction.FuyaoMcpClient import FuyaoMcpClient
-from market_trading_bot.strategy.opening_auction.OpeningAuctionStrategy import OpeningAuctionStrategy
+from market_trading_bot.strategy.opening_auction.OpeningAuctionStrategy_v1 import OpeningAuctionStrategy_v1
+from market_trading_bot.strategy.opening_auction.OpeningAuctionStrategy_v2 import OpeningAuctionStrategy_v2
+from market_trading_bot.task.EveningReviewTask import EveningReviewTask
+from market_trading_bot.task.OpeningAuctionTask import OpeningAuctionTask
+from market_trading_bot.task.PerformanceBackfillTask import PerformanceBackfillTask
 
 LOGGER = logging.getLogger(__name__)
 
 
 class OpeningAuctionService:
-    def __init__(self, directory, settings, now=None, calendar_context=None, provider=None, rules=None, stop_event=None, reporter=None):
+    def __init__(self, directory, settings, now=None, calendar_context=None, provider=None, strategies=None, stop_event=None, reporter=None):
         self.repository = OpeningAuctionRepository(directory)
         self.settings = settings
         self.config = settings.get('opening_auction', {})
         report_config = self.config.get('codex', {})
-        self.reporter = reporter if reporter is not None else CodexEveningReport(report_config)
+        self.reporter = reporter if reporter is not None else EveningReport(report_config)
         self.now = now or (lambda: datetime.now(SHANGHAI))
         self.calendar_context = calendar_context or (lambda: None)
         self.provider = provider or FuyaoMcpClient()
-        self.rules = rules or OpeningAuctionStrategy()
+        self.strategies = list(strategies) if strategies is not None else [
+            OpeningAuctionStrategy_v1(),
+            OpeningAuctionStrategy_v2(),
+        ]
         self.stop_event = stop_event
         self.evening_summary_time = time.fromisoformat(self.config.get('evening_summary_time', '23:00'))
         self.opening_auction_time = time.fromisoformat(self.config.get('opening_auction_time', '09:25'))
         self.opening_auction_deadline = time.fromisoformat(self.config.get('opening_auction_deadline', '09:30'))
         if not self.opening_auction_time < self.opening_auction_deadline < self.evening_summary_time:
             raise ValueError('复盘时间须晚于选股截止时间，选股截止时间须晚于开始时间')
+        self.evening_task = EveningReviewTask(self)
+        self.auction_task = OpeningAuctionTask(self)
+        self.performance_task = PerformanceBackfillTask(self)
 
     @property
     def enabled(self):
         return self.config.get('enabled', True)
 
+    @property
+    def rules_version(self):
+        return '+'.join(strategy.version for strategy in self.strategies) if self.strategies else 'unconfigured'
+
     def register_jobs(self, timer):
-        """注册复盘、竞价选股和数据补取任务，并标记上次中断记录。"""
+        """注册晚间复盘、早盘双轨竞价和 T+3 回填定时任务，并标记上次中断记录。"""
         if not self.enabled:
             return
         self.repository.interrupt_running(self.now().isoformat())
-        for kind, due, grace in (('evening_summary', self.evening_summary_time, 300), ('opening_auction', self.opening_auction_time, 30)):
-            timer.add_job(self.run_stage, 'cron', hour=due.hour, minute=due.minute, second=due.second,
-                          args=[kind], id=f'_opening_auction_{kind}', coalesce=True, max_instances=1, misfire_grace_time=grace)
+        timer.add_job(
+            self.evening_task.run, 'cron',
+            hour=self.evening_summary_time.hour, minute=self.evening_summary_time.minute, second=self.evening_summary_time.second,
+            id='_opening_auction_evening_summary', coalesce=True, max_instances=1, misfire_grace_time=300,
+        )
+        timer.add_job(
+            self.auction_task.run, 'cron',
+            hour=self.opening_auction_time.hour, minute=self.opening_auction_time.minute, second=self.opening_auction_time.second,
+            id='_opening_auction_opening_auction', coalesce=True, max_instances=1, misfire_grace_time=30,
+        )
         # 只对竞价终态 not_ready 做窗口内补取，不重试鉴权/规则/依赖失败。
-        timer.add_job(self.retry_opening_auction, 'interval', seconds=20, id='_opening_auction_retry',
-                      coalesce=True, max_instances=1, misfire_grace_time=10)
-        timer.add_job(self.refresh_performance, 'cron', hour=15, minute=15,
-                      id='_opening_auction_performance', coalesce=True, max_instances=1, misfire_grace_time=300)
+        timer.add_job(
+            self.auction_task.retry_if_not_ready, 'interval', seconds=20,
+            id='_opening_auction_retry', coalesce=True, max_instances=1, misfire_grace_time=10,
+        )
+        timer.add_job(
+            self.performance_task.run, 'cron', hour=15, minute=15,
+            id='_opening_auction_performance', coalesce=True, max_instances=1, misfire_grace_time=300,
+        )
 
     def recover_today(self):
         """启动时自动补齐最新应出晚间报告的交易日；绝不在开盘后补采竞价。"""
@@ -57,9 +82,9 @@ class OpeningAuctionService:
         current = self.now()
         self._recover_latest_evening_report(current)
         if current.time() >= self.opening_auction_time:
-            self.run_stage('opening_auction')
+            self.auction_task.run()
         if current.time() >= time(15, 15):
-            self.refresh_performance()
+            self.performance_task.run()
 
     def _recover_latest_evening_report(self, current):
         """检查最新应出晚间报告的交易日：无记录则补采生成，已有摘要未成功则补生成。"""
@@ -134,7 +159,7 @@ class OpeningAuctionService:
                     self._finish(record_id, 'blocked', reason, source=source_id)
                     return
                 if source['result'] and source['result'].get('report_only'):
-                    self._finish(record_id, 'blocked', '晚间报告仅作事实解释，竞价选股规则尚未接入', source=source_id)
+                    self._finish(record_id, 'blocked', '晚间报告仅作事实解释，未生成早盘观察池', source=source_id)
                     return
                 symbols = self._validate_symbols(source['watch_symbols'])
                 if not self.provider.is_configured():
@@ -149,16 +174,14 @@ class OpeningAuctionService:
                 if payload.get('ready') is not True:
                     self._finish(record_id, 'data_not_ready', '竞价终态尚未就绪或标的不完整，窗口内等待重试', payload, source=source_id)
                     return
-                result = self.rules.select_stocks(day.isoformat(), source['result'], payload)
+                result = self._run_auction_strategies(day.isoformat(), source, payload)
                 if result is None:
                     self._finish(record_id, 'awaiting_rules', '竞价数据已保存，选股规则待定义', payload, source=source_id)
                     return
-                if not isinstance(result, dict) or not isinstance(result.get('summary'), str) or not isinstance(result.get('selected_stocks'), list):
-                    raise ValueError('选股规则输出格式无效')
             if kind == 'opening_auction':
                 self._validate_symbols([stock if isinstance(stock, str) else stock['symbol']
                                         for stock in result['selected_stocks']])
-            result['rules_version'] = self.rules.version
+            result['rules_version'] = self.rules_version
             self._finish(record_id, 'success', payload=payload, result=result, source=source_id)
         except Exception as exc:
             # 不保存或打印第三方异常原文：HTTP异常/响应中可能带鉴权或账户信息。
@@ -227,7 +250,8 @@ class OpeningAuctionService:
                 jobs[kind] = next_time.isoformat() if next_time else None
         return {'enabled': self.enabled, 'timezone': 'Asia/Shanghai', 'evening_summary_time': self.evening_summary_time.isoformat(),
                 'opening_auction_time': self.opening_auction_time.isoformat(), 'opening_auction_deadline': self.opening_auction_deadline.isoformat(),
-                'mcp_configured': self.provider.is_configured(), 'rules_version': self.rules.version,
+                'mcp_configured': self.provider.is_configured(), 'rules_version': self.rules_version,
+                'strategies': [{'strategy_id': s.strategy_id, 'strategy_name': s.strategy_name, 'version': s.version} for s in self.strategies],
                 'next_runs': jobs, 'server_time': self.now().isoformat()}
 
     def list_daily_records(self, day=None, limit=30):
@@ -271,6 +295,52 @@ class OpeningAuctionService:
                 'evening_summary': evening_summary,
                 'stock_performance': self.repository.list_performance(selection_date=day.isoformat())}
 
+    def _run_auction_strategies(self, trade_date, source_record, auction_payload):
+        """并行运行所有已启用的早盘竞价策略（V1 涨停接力 + V2 板块扫竞价）并汇总结果。"""
+        if not self.strategies:
+            return None
+        previous_payload = source_record.get('payload') or {}
+        strategies_output = {}
+        selected_stocks = []
+        summaries = []
+        for strategy in self.strategies:
+            output = strategy.select_stocks(trade_date, previous_payload, auction_payload)
+            if output is None:
+                continue
+            if not isinstance(output, dict) or not isinstance(output.get('summary'), str) or not isinstance(output.get('selected_stocks'), list):
+                raise ValueError('选股规则输出格式无效')
+            sid = output.get('strategy_id') or getattr(strategy, 'strategy_id', 'v1')
+            strategies_output[sid] = output
+            summaries.append(output['summary'])
+            for stock in output['selected_stocks']:
+                if isinstance(stock, str):
+                    selected_stocks.append({'symbol': stock, 'strategy_id': sid})
+                else:
+                    entry = dict(stock)
+                    entry.setdefault('strategy_id', sid)
+                    selected_stocks.append(entry)
+        if not strategies_output:
+            return None
+        return {
+            'summary': '\n'.join(summaries),
+            'selected_stocks': selected_stocks,
+            'strategies': strategies_output,
+            'report_only': False,
+        }
+
+    def _collect_watch_symbols(self, payload):
+        """由 Python 确定性汇总 V1/V2 次日早盘需要拉取竞价的代码并去重，绝不采信模型输出。"""
+        symbols = []
+        seen = set()
+        for strategy in self.strategies:
+            getter = getattr(strategy, 'watch_symbols', None)
+            if callable(getter):
+                for code in getter(payload) or []:
+                    if code not in seen:
+                        seen.add(code)
+                        symbols.append(code)
+        return self._validate_symbols(symbols)
+
     def _generate_evening_report(self, record_id, day):
         """重新读取已保存的阶段摘要；报告失败不影响统计资料。"""
         try:
@@ -282,8 +352,14 @@ class OpeningAuctionService:
                     not any(item['close'] is not None for item in summary['indices'])):
                 raise ValueError('没有可分析的目标交易日行情')
             result = self.reporter.generate(record['raw_markdown'], day)
-            # 决策字段始终由程序设置，模型不能生成观察池或修改统计。
-            result.update(watch_symbols=[], selected_stocks=[], report_only=True, rules_version=self.rules.version)
+            # 决策字段始终由程序根据确定性评分设置，模型不能生成观察池或修改统计。
+            watch_symbols = self._collect_watch_symbols(record['payload'])
+            result.update(
+                watch_symbols=watch_symbols,
+                selected_stocks=[],
+                report_only=not bool(watch_symbols),
+                rules_version=self.rules_version,
+            )
             self._finish(record_id, 'success', result=result)
         except FileNotFoundError as exc:
             LOGGER.warning('晚间报告跳过(缺少执行环境或文件): day=%s filename=%s', day, exc.filename)

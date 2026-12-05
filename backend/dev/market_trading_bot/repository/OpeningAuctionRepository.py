@@ -62,8 +62,8 @@ class OpeningAuctionRepository:
                     if candidate.get('tier') in ('A', 'B') and candidate.get('thscode'):
                         for offset in range(4):
                             connection.execute(
-                                'INSERT OR IGNORE INTO stock_performance(selection_date,symbol,day_offset) VALUES (?,?,?)',
-                                (record['trade_date'], candidate['thscode'], offset))
+                                'INSERT OR IGNORE INTO stock_performance(selection_date,strategy_id,symbol,day_offset) VALUES (?,?,?,?)',
+                                (record['trade_date'], 'evening_ab', candidate['thscode'], offset))
 
     def restart_evening_analysis(self, day, started_at):
         """仅认领失败、等待分析或中断且已有摘要的记录，避免重新采集。"""
@@ -103,8 +103,11 @@ class OpeningAuctionRepository:
             if status == 'success' and record['kind'] == 'opening_auction':
                 for stock in selected:
                     symbol = stock if isinstance(stock, str) else stock['symbol']
+                    strategy_id = 'v1' if isinstance(stock, str) else (stock.get('strategy_id') or 'v1')
                     for offset in range(4):
-                        connection.execute('INSERT OR IGNORE INTO stock_performance(selection_date,symbol,day_offset) VALUES (?,?,?)', (record['trade_date'], symbol, offset))
+                        connection.execute(
+                            'INSERT OR IGNORE INTO stock_performance(selection_date,strategy_id,symbol,day_offset) VALUES (?,?,?,?)',
+                            (record['trade_date'], strategy_id, symbol, offset))
 
     def interrupt_running(self, finished_at):
         """标记进程退出前未完成的阶段。"""
@@ -181,9 +184,9 @@ class OpeningAuctionRepository:
         with closing(sqlite3.connect(f'{self.database.resolve().as_uri()}?mode=ro', uri=True)) as connection:
             connection.row_factory = sqlite3.Row
             if selection_date:
-                rows = connection.execute('SELECT * FROM stock_performance WHERE selection_date=? ORDER BY symbol,day_offset', (selection_date,))
+                rows = connection.execute('SELECT * FROM stock_performance WHERE selection_date=? ORDER BY strategy_id,symbol,day_offset', (selection_date,))
             else:
-                rows = connection.execute('SELECT * FROM stock_performance ORDER BY selection_date,symbol,day_offset')
+                rows = connection.execute('SELECT * FROM stock_performance ORDER BY selection_date,strategy_id,symbol,day_offset')
             return [dict(row) for row in rows]
 
     def save_prices(self, selection_date, symbol, day_offset, trade_date, open_price=None, close_price=None):
@@ -211,7 +214,7 @@ class OpeningAuctionRepository:
         return result
 
     def _connect(self):
-        """创建执行记录及 T 至 T+3 价格跟踪表。"""
+        """创建执行记录及 T 至 T+3 价格跟踪表，并兼容旧库迁移 strategy_id 列。"""
         self.directory.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(self.database, timeout=15)
         connection.row_factory = sqlite3.Row
@@ -222,10 +225,24 @@ class OpeningAuctionRepository:
             raw_data_path TEXT, analysis_path TEXT, watch_symbols TEXT, selected_stocks TEXT,
             UNIQUE(kind, trade_date));
             CREATE TABLE IF NOT EXISTS stock_performance (
-            selection_date TEXT NOT NULL, symbol TEXT NOT NULL, day_offset INTEGER NOT NULL,
+            selection_date TEXT NOT NULL, strategy_id TEXT NOT NULL DEFAULT 'evening_ab',
+            symbol TEXT NOT NULL, day_offset INTEGER NOT NULL,
             trade_date TEXT, open_price REAL, close_price REAL,
             CHECK(day_offset BETWEEN 0 AND 3),
-            PRIMARY KEY(selection_date, symbol, day_offset));''')
+            PRIMARY KEY(selection_date, strategy_id, symbol, day_offset));''')
+        columns = {row['name'] for row in connection.execute('PRAGMA table_info(stock_performance)').fetchall()}
+        if 'strategy_id' not in columns:
+            with connection:
+                connection.executescript('''CREATE TABLE stock_performance_v2 (
+                    selection_date TEXT NOT NULL, strategy_id TEXT NOT NULL DEFAULT 'evening_ab',
+                    symbol TEXT NOT NULL, day_offset INTEGER NOT NULL,
+                    trade_date TEXT, open_price REAL, close_price REAL,
+                    CHECK(day_offset BETWEEN 0 AND 3),
+                    PRIMARY KEY(selection_date, strategy_id, symbol, day_offset));
+                    INSERT INTO stock_performance_v2(selection_date, strategy_id, symbol, day_offset, trade_date, open_price, close_price)
+                    SELECT selection_date, 'evening_ab', symbol, day_offset, trade_date, open_price, close_price FROM stock_performance;
+                    DROP TABLE stock_performance;
+                    ALTER TABLE stock_performance_v2 RENAME TO stock_performance;''')
         return connection
 
     def _path(self, day, filename):
