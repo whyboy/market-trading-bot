@@ -80,6 +80,6 @@ PY
 
 ## 开盘集合竞价策略
 
-晚间资料由 `EveningMarketSummary` 生成确定性统计，`CodexEveningReport` 读取已落盘摘要并按同目录 `evening-summary-prompt.txt` 生成报告。AI 不打分、不提供仓位或选股池。`OpeningAuctionStrategy` 的选股规则仍待实现，晚间事实报告不会自动转为竞价观察池。
+晚间资料由 `EveningMarketSummary` 与 `EveningScoringEngine` 生成确定性统计与评分，`CodexEveningReport` 读取已落盘摘要并按 `prompt/evening-summary-prompt.txt` 生成报告。AI 不改写分数或档位，晚间报告仍为 `report_only`，不触发早盘自动交易。
 
-原始采集资料与分析正文按实际行情交易日目录归档，具体目录和两个数据库表的职责见 [README 资料归档说明](../../../../../README.md#资料归档与价格跟踪)。晚间 Prompt 已实现；选股与风控 Prompt 不在本次范围。
+原始采集资料与分析正文按实际行情交易日目录归档，具体目录和两个数据库表的职责见 [README 资料归档说明](../../../../../../README.md#资料归档与价格跟踪)。晚间 Prompt 已实现；选股与风控 Prompt 不在本次范围。

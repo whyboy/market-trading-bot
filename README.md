@@ -92,7 +92,12 @@ market-trading-bot/
 │   │       │   └── opening_auction/
 │   │       │       ├── OpeningAuctionStrategy.py
 │   │       │       ├── FuyaoMcpClient.py
-│   │       │       └── opening-auction-prompt.md
+│   │       │       ├── EveningMarketSummary.py
+│   │       │       ├── EveningScoringEngine.py
+│   │       │       ├── CodexEveningReport.py
+│   │       │       └── prompt/
+│   │       │           ├── opening-auction-prompt.md
+│   │       │           └── evening-summary-prompt.txt
 │   │       ├── repository/                # 数据库访问
 │   │       │   ├── AccountRepository.py
 │   │       │   ├── DailyResultsRepository.py
@@ -458,7 +463,7 @@ npm run build --prefix frontend
    - **T 至 T+3 跟踪**：对每日产出的 A / B 类标的自动建立跟踪记录，收盘后（15:15）自动补齐后续 3 个交易日的开盘价与收盘价，用于检验评分有效性。
    - **次日 09:25 早盘竞价（下一阶段）**：待新闻事件库与早盘竞价筛选规则接入后，在 09:25–09:30 窗口结合竞价强弱完成最终选股。
 
-> 配置与接口说明：数据源密钥通过环境变量 `HITHINK_FINANCE_API_KEY` 配置，调度时间位于 `config/global.json` 的 `opening_auction` 配置项（默认 `evening_summary_time=23:00`、`opening_auction_time=09:25`、`opening_auction_deadline=09:30`）；MCP 能力详见 [MCP 使用说明](backend/dev/market_trading_bot/strategy/opening_auction/opening-auction-prompt.md)。只读查询接口包括 `/api/opening-auction/sentiment-history`（全局情绪历史与仓位建议）、`/api/opening-auction/evening-summary?day=YYYY-MM-DD` 与 `/api/opening-auction/daily-records/{kind}/{day}`。
+> 配置与接口说明：数据源密钥通过环境变量 `HITHINK_FINANCE_API_KEY` 配置，调度时间位于 `config/global.json` 的 `opening_auction` 配置项（默认 `evening_summary_time=23:00`、`opening_auction_time=09:25`、`opening_auction_deadline=09:30`）；MCP 能力详见 [MCP 使用说明](backend/dev/market_trading_bot/strategy/opening_auction/prompt/opening-auction-prompt.md)。只读查询接口包括 `/api/opening-auction/sentiment-history`（全局情绪历史与仓位建议）、`/api/opening-auction/evening-summary?day=YYYY-MM-DD` 与 `/api/opening-auction/daily-records/{kind}/{day}`。
 
 
 ### 资料归档与价格跟踪
