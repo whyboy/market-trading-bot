@@ -42,8 +42,8 @@ class OpeningAuctionRepository:
                 path = self._save_raw_data(record, payload, captured_at)
                 connection.execute('UPDATE daily_records SET raw_data_path=? WHERE id=?', (path, record_id))
 
-    def save_evening_data(self, record_id, payload, summary, captured_at):
-        """保留完整响应 JSON，将确定性摘要写入 evening_facts.md。"""
+    def save_evening_data(self, record_id, payload, summary, captured_at, scoring=None):
+        """保留完整响应 JSON，将确定性摘要与量化评分写入 evening_facts.md，并为 A/B 候选预建跟踪。"""
         with closing(self._connect()) as connection, connection:
             record = connection.execute("SELECT * FROM daily_records WHERE id=? AND status='running'", (record_id,)).fetchone()
             if record is None:
@@ -53,8 +53,17 @@ class OpeningAuctionRepository:
             compact = {'trade_date': record['trade_date'], 'market_summary': summary,
                        'source_path': str(original_path.relative_to(self.directory)),
                        'provenance': self._provenance(payload)}
+            if scoring is not None:
+                compact['scoring'] = scoring
             path = self._save_raw_data(record, compact, captured_at)
             connection.execute('UPDATE daily_records SET raw_data_path=? WHERE id=?', (path, record_id))
+            if scoring is not None:
+                for candidate in scoring.get('candidates', []):
+                    if candidate.get('tier') in ('A', 'B') and candidate.get('thscode'):
+                        for offset in range(4):
+                            connection.execute(
+                                'INSERT OR IGNORE INTO stock_performance(selection_date,symbol,day_offset) VALUES (?,?,?)',
+                                (record['trade_date'], candidate['thscode'], offset))
 
     def restart_evening_analysis(self, day, started_at):
         """仅认领失败、等待分析或中断且已有摘要的记录，避免重新采集。"""

@@ -3,8 +3,10 @@ import asyncio
 import json
 import logging
 import os
+from collections import Counter
 from datetime import datetime, time, timedelta
 from market_trading_bot.market.MarketProvider import SHANGHAI
+from market_trading_bot.market.source.HttpMarket import HttpMarket
 
 LOGGER = logging.getLogger(__name__)
 
@@ -20,7 +22,9 @@ class FuyaoMcpClient:
         return bool(os.environ.get('HITHINK_FINANCE_API_KEY', '').strip())
 
     def collect_evening_summary(self, day):
-        """采集指定交易日的涨跌停/炸板池、全市场快照及主要指数日线。"""
+        """采集指定交易日的涨跌停/炸板池、全市场快照、指数日线及量化评分扩展数据。"""
+        limit_up_rows = []
+
         async def collect_a_share(call):
             date_ms = int(datetime.combine(day, time(), SHANGHAI).timestamp() * 1000)
             result = {'trade_date': day.isoformat(), 'sources': {}, 'scope': '同花顺原始股票池口径', 'collection_warnings': []}
@@ -37,6 +41,8 @@ class FuyaoMcpClient:
                         pages.append(await call(name, {'date_ms': date_ms, 'page': page, 'size': 200}))
                     rows = self._validate_pool(pages)
                     result['sources'][pool] = {'pages': pages, 'count': len(rows)}
+                    if pool == 'limit_up_pool':
+                        limit_up_rows.extend(rows)
                 except Exception as exc:
                     LOGGER.warning('晚间股票池采集失败: day=%s pool=%s error_type=%s', day.isoformat(), pool, type(exc).__name__)
                     result['collection_warnings'].append(f'{pool} 采集失败或分页不完整')
@@ -45,30 +51,127 @@ class FuyaoMcpClient:
             except Exception as exc:
                 LOGGER.warning('晚间全市场快照采集失败: day=%s error_type=%s', day.isoformat(), type(exc).__name__)
                 result['collection_warnings'].append('全市场快照采集失败')
+            for key, label, tool_name, arguments in (
+                ('limit_up_statistics', '涨停市场统计', 'get_a_share_special_data_limit_up_statistics', {'date': day.isoformat()}),
+                ('hot_stocks', '同花顺热股榜', 'get_a_share_special_data_hot_stock_list', {'period': 'day', 'limit': 100}),
+                ('dragon_tiger', '龙虎榜榜单', 'get_a_share_special_data_dragon_tiger_list', {'board_type': 'all', 'date': day.isoformat()}),
+            ):
+                try:
+                    result['sources'][key] = await call(tool_name, arguments)
+                except Exception as exc:
+                    LOGGER.warning('晚间%s采集失败: day=%s error_type=%s', label, day.isoformat(), type(exc).__name__)
+                    result['collection_warnings'].append(f'{label}采集失败')
+            try:
+                pages = []
+                for page in range(1, 21):
+                    response = await call('get_a_share_special_data_abnormal_monitor_list', {
+                        'state': 'current', 'page': page, 'size': 30})
+                    pages.append(response)
+                    if not response['data'].get('pagination', {}).get('has_next'):
+                        break
+                result['sources']['abnormal_monitors'] = {'pages': pages}
+            except Exception as exc:
+                LOGGER.warning('晚间重点异动监控采集失败: day=%s error_type=%s', day.isoformat(), type(exc).__name__)
+                result['collection_warnings'].append('重点异动监控采集失败')
+
+            codes = list(dict.fromkeys(row['thscode'] for row in limit_up_rows if row.get('thscode')))[:100]
+            if codes:
+                try:
+                    batches = []
+                    for offset in range(0, len(codes), 50):
+                        batches.append(await call('get_a_share_special_data_anomaly_analysis_stock', {
+                            'thscodes': ','.join(codes[offset:offset + 50])}))
+                    result['sources']['stock_anomalies'] = {'batches': batches}
+                except Exception as exc:
+                    LOGGER.warning('晚间个股异动原因采集失败: day=%s error_type=%s', day.isoformat(), type(exc).__name__)
+                    result['collection_warnings'].append('个股异动原因采集失败')
+                ranked = sorted(
+                    [row for row in limit_up_rows if row.get('thscode') and not row.get('is_st')],
+                    key=lambda row: (-(row.get('continue_day_cnt') or 0), -(row.get('seal_money') or 0), row['thscode']),
+                )
+                history_codes = list(dict.fromkeys(row['thscode'] for row in ranked))[:50]
+                if history_codes:
+                    try:
+                        start, end = self._day_range_ms(day - timedelta(days=120), day)
+                        batches = []
+                        for offset in range(0, len(history_codes), 10):
+                            batches.append(await call('get_a_share_prices_historical_batch', {
+                                'thscodes': ','.join(history_codes[offset:offset + 10]), 'interval': '1d',
+                                'start': start, 'end': end, 'adjust': 'forward'}))
+                        result['sources']['stock_history'] = {'batches': batches}
+                    except Exception as exc:
+                        LOGGER.warning('晚间候选股历史日线采集失败: day=%s error_type=%s', day.isoformat(), type(exc).__name__)
+                        result['collection_warnings'].append('候选股历史日线采集失败')
             return result
+
+        limit_up_codes = []
 
         async def collect_indices(call):
             indices = {}
             warnings = []
+            extra = {}
             for symbol in self.index_symbols:
                 try:
                     indices[symbol] = await self._collect_index_history(call, symbol, day)
                 except Exception as exc:
                     LOGGER.warning('晚间指数日线采集失败: day=%s symbol=%s error_type=%s', day.isoformat(), symbol, type(exc).__name__)
                     warnings.append(f'{symbol} 指数日线采集失败')
-            return indices, warnings
+            if limit_up_codes:
+                try:
+                    batches = []
+                    for offset in range(0, len(limit_up_codes), 100):
+                        batches.append(await call('get_a_share_index_constituents_ths_index_list_by_stock', {
+                            'thscode': ','.join(limit_up_codes[offset:offset + 100]), 'type': 'cn_concept'}))
+                    extra['stock_sectors'] = {'batches': batches}
+                    sector_counts = Counter()
+                    for batch in batches:
+                        for item in (batch.get('data') or {}).get('item', []):
+                            for sector in item.get('index_list', []):
+                                if sector.get('thscode'):
+                                    sector_counts[sector['thscode']] += 1
+                    top_sectors = [code for code, count in sector_counts.most_common(8) if count >= 2]
+                    if top_sectors:
+                        constituents = {}
+                        for sector_code in top_sectors:
+                            try:
+                                constituents[sector_code] = await call(
+                                    'get_a_share_index_constituents_ths_stock_list', {'thscode': sector_code})
+                            except Exception as exc:
+                                LOGGER.warning('晚间板块成分股采集失败: day=%s sector=%s error_type=%s',
+                                               day.isoformat(), sector_code, type(exc).__name__)
+                        extra['sector_constituents'] = constituents
+                        try:
+                            start, end = self._day_range_ms(day - timedelta(days=40), day)
+                            extra['sector_history'] = {'batches': [await call('get_a_share_index_prices_historical_batch', {
+                                'thscodes': ','.join(top_sectors), 'interval': '1d', 'start': start, 'end': end})]}
+                        except Exception as exc:
+                            LOGGER.warning('晚间板块历史日线采集失败: day=%s error_type=%s', day.isoformat(), type(exc).__name__)
+                            warnings.append('板块历史日线采集失败')
+                except Exception as exc:
+                    LOGGER.warning('晚间个股所属板块采集失败: day=%s error_type=%s', day.isoformat(), type(exc).__name__)
+                    warnings.append('个股所属概念板块采集失败')
+            return indices, extra, warnings
 
-        result = asyncio.run(self._with_session(collect_a_share, timeout_seconds=300))
+        result = asyncio.run(self._with_session(collect_a_share, timeout_seconds=360))
+        limit_up_codes = list(dict.fromkeys(row['thscode'] for row in limit_up_rows if row.get('thscode')))[:100]
         # 指数端点独立建立单次会话；权限或网络失败不丢弃已取得的 A 股资料。
         try:
-            indices, index_warnings = asyncio.run(self._with_session(collect_indices, endpoint=self.index_endpoint))
+            indices, extra, index_warnings = asyncio.run(
+                self._with_session(collect_indices, endpoint=self.index_endpoint, timeout_seconds=180))
             result['sources']['indices'] = indices
+            result['sources'].update(extra)
             result['collection_warnings'].extend(index_warnings)
         except Exception as exc:
             LOGGER.warning('晚间指数会话采集失败: day=%s error_type=%s', day.isoformat(), type(exc).__name__)
             result['sources']['indices'] = {}
             for symbol in self.index_symbols:
                 result['collection_warnings'].append(f'{symbol} 指数日线采集失败')
+        if limit_up_codes:
+            try:
+                result['sources']['turnover_rates'] = HttpMarket(timeout=10).get_a_share_turnover_rates(limit_up_codes, day)
+            except Exception as exc:
+                LOGGER.warning('晚间候选股换手率补充失败: day=%s error_type=%s', day.isoformat(), type(exc).__name__)
+                result['collection_warnings'].append('候选股换手率补充失败')
         return result
 
     async def _collect_market_snapshot(self, call):

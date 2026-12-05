@@ -12,7 +12,7 @@ LOGGER = logging.getLogger(__name__)
 
 
 class CodexEveningReport:
-    version = 'codex-evening-v1'
+    version = 'codex-evening-v2'
 
     def __init__(self, config=None):
         self.config = config or {}

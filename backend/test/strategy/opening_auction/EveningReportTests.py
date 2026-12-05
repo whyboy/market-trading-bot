@@ -24,6 +24,7 @@ class EveningReportTests(unittest.TestCase):
         self.provider = Mock(spec=FuyaoMcpClient)
         self.provider.is_configured.return_value = True
         self.provider.collect_evening_summary.return_value = evening_payload()
+        self.provider.collect_daily_prices.return_value = []
         self.reporter = Mock(spec=CodexEveningReport)
         self.reporter.generate.return_value = {'summary': '报告', 'sections': [], 'watch_symbols': ['600001.SH']}
         self.service = OpeningAuctionService(self.root, {'market': {}}, now=lambda: self.current,
@@ -41,6 +42,11 @@ class EveningReportTests(unittest.TestCase):
         self.assertEqual(row['result']['watch_symbols'], [])
         self.assertNotIn('market_summary', row['result'])
         self.assertTrue(row['result']['report_only'])
+        self.assertIn('scoring', row['payload'])
+        self.assertEqual(row['payload']['scoring']['version'], 'evening-score-v1')
+        ab_codes = {item['thscode'] for item in row['payload']['scoring']['candidates'] if item['tier'] in ('A', 'B')}
+        tracked = {item['symbol'] for item in self.service.repository.list_performance(selection_date='2026-12-04')}
+        self.assertEqual(tracked, ab_codes)
         self.reporter.generate.assert_called_once_with(row['raw_markdown'], '2026-12-04')
         self.assertNotIn('pages', row['payload'])
         original = self.root / 'opening_auction' / row['payload']['source_path']
