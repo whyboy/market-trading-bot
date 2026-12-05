@@ -1,13 +1,18 @@
 """只读同花顺 MCP 数据适配器，凭据仅来自环境变量。"""
 import asyncio
 import json
+import logging
 import os
 from datetime import datetime, time, timedelta
 from market_trading_bot.market.MarketProvider import SHANGHAI
 
+LOGGER = logging.getLogger(__name__)
+
 
 class FuyaoMcpClient:
     endpoint = 'https://fuyao.aicubes.cn/mcp/a-share'
+    index_endpoint = 'https://fuyao.aicubes.cn/mcp/a-share-index'
+    index_symbols = ('000001.SH', '399001.SZ', '399006.SZ')
 
     @staticmethod
     def is_configured():
@@ -15,24 +20,81 @@ class FuyaoMcpClient:
         return bool(os.environ.get('HITHINK_FINANCE_API_KEY', '').strip())
 
     def collect_evening_summary(self, day):
-        """采集指定交易日的涨停、跌停、炸板全量分页及连板天梯。"""
-        async def collect(call):
+        """采集指定交易日的涨跌停/炸板池、全市场快照及主要指数日线。"""
+        async def collect_a_share(call):
             date_ms = int(datetime.combine(day, time(), SHANGHAI).timestamp() * 1000)
-            result = {'trade_date': day.isoformat(), 'sources': {}, 'scope': '同花顺原始股票池口径'}
+            result = {'trade_date': day.isoformat(), 'sources': {}, 'scope': '同花顺原始股票池口径', 'collection_warnings': []}
             for pool in ('limit_up_pool', 'limit_down_pool', 'limit_break_pool'):
-                name = 'get_a_share_special_data_' + pool
-                first = await call(name, {'date_ms': date_ms, 'page': 1, 'size': 200})
-                pages = [first]
-                count = first['data']['pagination']['pages']
-                if not isinstance(count, int) or count < 0 or count > 50:
-                    raise RuntimeError('股票池页数超出预期')
-                for page in range(2, count + 1):
-                    pages.append(await call(name, {'date_ms': date_ms, 'page': page, 'size': 200}))
-                rows = self._validate_pool(pages)
-                result['sources'][pool] = {'pages': pages, 'count': len(rows)}
-            result['sources']['ladder'] = await call('get_a_share_special_data_limit_up_ladder', {})
+                try:
+                    name = 'get_a_share_special_data_' + pool
+                    first = await call(name, {'date_ms': date_ms, 'page': 1, 'size': 200})
+                    pages = [first]
+                    result['sources'][pool] = {'pages': pages}
+                    count = first['data']['pagination']['pages']
+                    if not isinstance(count, int) or count < 0 or count > 50:
+                        raise RuntimeError('股票池页数超出预期')
+                    for page in range(2, count + 1):
+                        pages.append(await call(name, {'date_ms': date_ms, 'page': page, 'size': 200}))
+                    rows = self._validate_pool(pages)
+                    result['sources'][pool] = {'pages': pages, 'count': len(rows)}
+                except Exception as exc:
+                    LOGGER.warning('晚间股票池采集失败: day=%s pool=%s error_type=%s', day.isoformat(), pool, type(exc).__name__)
+                    result['collection_warnings'].append(f'{pool} 采集失败或分页不完整')
+            try:
+                result['sources']['market_snapshot'] = await self._collect_market_snapshot(call)
+            except Exception as exc:
+                LOGGER.warning('晚间全市场快照采集失败: day=%s error_type=%s', day.isoformat(), type(exc).__name__)
+                result['collection_warnings'].append('全市场快照采集失败')
             return result
-        return asyncio.run(self._with_session(collect))
+
+        async def collect_indices(call):
+            indices = {}
+            warnings = []
+            for symbol in self.index_symbols:
+                try:
+                    indices[symbol] = await self._collect_index_history(call, symbol, day)
+                except Exception as exc:
+                    LOGGER.warning('晚间指数日线采集失败: day=%s symbol=%s error_type=%s', day.isoformat(), symbol, type(exc).__name__)
+                    warnings.append(f'{symbol} 指数日线采集失败')
+            return indices, warnings
+
+        result = asyncio.run(self._with_session(collect_a_share, timeout_seconds=300))
+        # 指数端点独立建立单次会话；权限或网络失败不丢弃已取得的 A 股资料。
+        try:
+            indices, index_warnings = asyncio.run(self._with_session(collect_indices, endpoint=self.index_endpoint))
+            result['sources']['indices'] = indices
+            result['collection_warnings'].extend(index_warnings)
+        except Exception as exc:
+            LOGGER.warning('晚间指数会话采集失败: day=%s error_type=%s', day.isoformat(), type(exc).__name__)
+            result['sources']['indices'] = {}
+            for symbol in self.index_symbols:
+                result['collection_warnings'].append(f'{symbol} 指数日线采集失败')
+        return result
+
+    async def _collect_market_snapshot(self, call):
+        first = await call('get_a_share_prices_snapshot', {'limit': 100, 'offset': 0})
+        total = first['data'].get('total')
+        if not isinstance(total, int) or not 0 <= total <= 20000:
+            raise RuntimeError('全市场快照总数无效')
+        pages = [first]
+        for offset in range(100, total, 100):
+            pages.append(await call('get_a_share_prices_snapshot', {'limit': 100, 'offset': offset}))
+        return {'pages': pages}
+
+    async def _collect_index_history(self, call, symbol, day):
+        return await call('get_a_share_index_prices_historical', {
+            'thscode': symbol, 'interval': '1d',
+            'start': int(datetime.combine(day - timedelta(days=40), time(), SHANGHAI).timestamp() * 1000),
+            'end': int(datetime.combine(day + timedelta(days=1), time(), SHANGHAI).timestamp() * 1000) - 1})
+
+    def collect_market_snapshot(self):
+        """完整分页采集 A 股快照；日期有效性由摘要层检查。"""
+        return asyncio.run(self._with_session(self._collect_market_snapshot, timeout_seconds=300))
+
+    def collect_index_history(self, symbol, day):
+        """按日期读取指数日线，包含前收盘用于计算涨跌幅。"""
+        return asyncio.run(self._with_session(
+            lambda call: self._collect_index_history(call, symbol, day), endpoint=self.index_endpoint))
 
     def collect_opening_auction(self, day, symbols):
         """按百只分批采集竞价终态，仅在全部标的齐全时返回就绪。"""
@@ -54,14 +116,144 @@ class FuyaoMcpClient:
     def collect_daily_prices(self, symbol, start_day, end_day):
         """采集入选标的不复权日线，用于 T 至 T+3 开收盘价格跟踪。"""
         async def collect(call):
-            start = int(datetime.combine(start_day, time(), SHANGHAI).timestamp() * 1000)
-            end = int(datetime.combine(end_day + timedelta(days=1), time(), SHANGHAI).timestamp() * 1000) - 1
+            start, end = self._day_range_ms(start_day, end_day)
             response = await call('get_a_share_prices_historical', {
                 'thscode': symbol, 'interval': '1d', 'start': start, 'end': end, 'adjust': 'none'})
             return response['data']['item']
         return asyncio.run(self._with_session(collect))
 
-    async def _with_session(self, operation):
+    def collect_limit_up_statistics(self, day=None):
+        """采集涨停市场统计（封板率、打开家数、连板晋级率）。"""
+        arguments = {'date': day.isoformat()} if day else {}
+        return asyncio.run(self._with_session(
+            lambda call: call('get_a_share_special_data_limit_up_statistics', arguments)))
+
+    def collect_stock_sectors(self, symbols, sector_type=None):
+        """按百只分批查询个股所属同花顺概念/行业板块。"""
+        if not symbols:
+            return {'batches': []}
+        async def collect(call):
+            batches = []
+            for offset in range(0, len(symbols), 100):
+                arguments = {'thscode': ','.join(symbols[offset:offset + 100])}
+                if sector_type:
+                    arguments['type'] = sector_type
+                batches.append(await call('get_a_share_index_constituents_ths_index_list_by_stock', arguments))
+            return {'batches': batches}
+        return asyncio.run(self._with_session(collect, endpoint=self.index_endpoint))
+
+    def collect_index_constituents(self, symbol):
+        """查询单个同花顺板块或标准指数的全部成分股清单。"""
+        return asyncio.run(self._with_session(
+            lambda call: call('get_a_share_index_constituents_ths_stock_list', {'thscode': symbol}),
+            endpoint=self.index_endpoint))
+
+    def collect_index_snapshots(self, symbols):
+        """按百只分批查询指数或概念板块最新快照。"""
+        if not symbols:
+            return {'batches': []}
+        async def collect(call):
+            batches = []
+            for offset in range(0, len(symbols), 100):
+                batches.append(await call('get_a_share_index_prices_snapshot', {
+                    'thscodes': ','.join(symbols[offset:offset + 100])}))
+            return {'batches': batches}
+        return asyncio.run(self._with_session(collect, endpoint=self.index_endpoint))
+
+    def collect_index_history_batch(self, symbols, start_day, end_day):
+        """按十只分批查询指数或概念板块历史日线。"""
+        if not symbols:
+            return {'batches': []}
+        start, end = self._day_range_ms(start_day, end_day)
+        async def collect(call):
+            batches = []
+            for offset in range(0, len(symbols), 10):
+                batches.append(await call('get_a_share_index_prices_historical_batch', {
+                    'thscodes': ','.join(symbols[offset:offset + 10]), 'interval': '1d',
+                    'start': start, 'end': end}))
+            return {'batches': batches}
+        return asyncio.run(self._with_session(collect, endpoint=self.index_endpoint))
+
+    def collect_daily_prices_batch(self, symbols, start_day, end_day, adjust='forward'):
+        """按十只分批查询 A 股历史日线。"""
+        if not symbols:
+            return {'batches': []}
+        start, end = self._day_range_ms(start_day, end_day)
+        async def collect(call):
+            batches = []
+            for offset in range(0, len(symbols), 10):
+                batches.append(await call('get_a_share_prices_historical_batch', {
+                    'thscodes': ','.join(symbols[offset:offset + 10]), 'interval': '1d',
+                    'start': start, 'end': end, 'adjust': adjust}))
+            return {'batches': batches}
+        return asyncio.run(self._with_session(collect))
+
+    def collect_hot_stocks(self, period='day', limit=30):
+        """查询同花顺 A 股热股榜。"""
+        return asyncio.run(self._with_session(
+            lambda call: call('get_a_share_special_data_hot_stock_list', {'period': period, 'limit': limit})))
+
+    def collect_hot_stock_rank_trend(self, symbol, start_day, end_day):
+        """查询单只 A 股在指定日期区间的热股榜排名走势。"""
+        return asyncio.run(self._with_session(lambda call: call('get_a_share_special_data_hot_stock_rank_trend', {
+            'thscode': symbol, 'start_date': start_day.isoformat(), 'end_date': end_day.isoformat()})))
+
+    def collect_dragon_tiger_list(self, day=None, board_type='all'):
+        """查询龙虎榜榜单（全部、机构榜或游资榜）。"""
+        arguments = {'board_type': board_type}
+        if day:
+            arguments['date'] = day.isoformat()
+        return asyncio.run(self._with_session(
+            lambda call: call('get_a_share_special_data_dragon_tiger_list', arguments)))
+
+    def collect_dragon_tiger_institution(self, symbol, day=None, range_days=None):
+        """查询个股龙虎榜机构交易详情。"""
+        arguments = {'thscode': symbol}
+        if day:
+            arguments['date'] = day.isoformat()
+        if range_days is not None:
+            arguments['range_days'] = range_days
+        return asyncio.run(self._with_session(
+            lambda call: call('get_a_share_special_data_dragon_tiger_stock_institution', arguments)))
+
+    def collect_abnormal_monitors(self, state='current', size=30, max_pages=20):
+        """分页查询当前或历史重点异动监控名单。"""
+        async def collect(call):
+            pages = []
+            for page in range(1, max_pages + 1):
+                response = await call('get_a_share_special_data_abnormal_monitor_list', {
+                    'state': state, 'page': page, 'size': size})
+                pages.append(response)
+                if not response['data'].get('pagination', {}).get('has_next'):
+                    break
+            return {'pages': pages}
+        return asyncio.run(self._with_session(collect))
+
+    def collect_stock_anomalies(self, symbols):
+        """按五十只分批查询当日个股异动原因。"""
+        if not symbols:
+            return {'batches': []}
+        async def collect(call):
+            batches = []
+            for offset in range(0, len(symbols), 50):
+                batches.append(await call('get_a_share_special_data_anomaly_analysis_stock', {
+                    'thscodes': ','.join(symbols[offset:offset + 50])}))
+            return {'batches': batches}
+        return asyncio.run(self._with_session(collect))
+
+    def collect_auction_benchmark(self, day=None):
+        """查询短线风向标集合竞价基准数据。"""
+        arguments = {'date': day.isoformat()} if day else {}
+        return asyncio.run(self._with_session(
+            lambda call: call('get_a_share_auction_short_term_benchmark', arguments)))
+
+    @staticmethod
+    def _day_range_ms(start_day, end_day):
+        start = int(datetime.combine(start_day, time(), SHANGHAI).timestamp() * 1000)
+        end = int(datetime.combine(end_day + timedelta(days=1), time(), SHANGHAI).timestamp() * 1000) - 1
+        return start, end
+
+    async def _with_session(self, operation, endpoint=None, timeout_seconds=120):
         """建立限时 MCP 会话，校验工具响应后执行采集操作。"""
         # 延迟导入：未启用复盘时不要求加载 MCP 依赖。
         import httpx
@@ -72,9 +264,9 @@ class FuyaoMcpClient:
         key = os.environ.get('HITHINK_FINANCE_API_KEY', '').strip()
         if not key:
             raise RuntimeError('同花顺 API Key 未配置')
-        async with asyncio.timeout(120):
+        async with asyncio.timeout(timeout_seconds):
             async with httpx.AsyncClient(headers={'X-api-key': key}, timeout=20) as http:
-                async with streamable_http_client(self.endpoint, http_client=http) as (read, write, _):
+                async with streamable_http_client(endpoint or self.endpoint, http_client=http) as (read, write, _):
                     async with ClientSession(read, write, read_timeout_seconds=timedelta(seconds=20)) as session:
                         await session.initialize()
                         tools = {tool.name for tool in (await session.list_tools()).tools}

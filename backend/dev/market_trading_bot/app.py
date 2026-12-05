@@ -83,6 +83,14 @@ def opening_auction_daily_record(kind: str, day: date, response: Response):
         raise HTTPException(404, str(exc)) from exc
 
 
+@app.get('/api/opening-auction/evening-summary')
+def opening_auction_evening_summary(response: Response, day: date):
+    """按实际行情日期只读查询晚间统计与报告，不触发采集或生成。"""
+    response.headers['Cache-Control'] = 'no-store'
+    settings = load_settings()
+    return OpeningAuctionService(ROOT / settings['storage']['data_dir'], settings).get_evening_summary(day)
+
+
 @app.get('/api/opening-auction/day')
 def opening_auction_day(response: Response, day: date):
     """返回所选日期的竞价结果及上一交易日复盘。"""

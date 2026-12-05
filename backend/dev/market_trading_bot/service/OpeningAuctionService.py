@@ -1,18 +1,25 @@
 """23点复盘与下一交易日9:25选股的独立研究流水线。"""
+import logging
 import math
 import re
 from datetime import date, datetime, time
 from market_trading_bot.market.MarketProvider import MarketProvider, SHANGHAI
 from market_trading_bot.repository.OpeningAuctionRepository import OpeningAuctionRepository
+from market_trading_bot.strategy.opening_auction.CodexEveningReport import CodexEveningReport
+from market_trading_bot.strategy.opening_auction.EveningMarketSummary import EveningMarketSummary
 from market_trading_bot.strategy.opening_auction.FuyaoMcpClient import FuyaoMcpClient
 from market_trading_bot.strategy.opening_auction.OpeningAuctionStrategy import OpeningAuctionStrategy
 
+LOGGER = logging.getLogger(__name__)
+
 
 class OpeningAuctionService:
-    def __init__(self, directory, settings, now=None, calendar_context=None, provider=None, rules=None, stop_event=None):
+    def __init__(self, directory, settings, now=None, calendar_context=None, provider=None, rules=None, stop_event=None, reporter=None):
         self.repository = OpeningAuctionRepository(directory)
         self.settings = settings
         self.config = settings.get('opening_auction', {})
+        report_config = self.config.get('codex', {})
+        self.reporter = reporter if reporter is not None else CodexEveningReport(report_config)
         self.now = now or (lambda: datetime.now(SHANGHAI))
         self.calendar_context = calendar_context or (lambda: None)
         self.provider = provider or FuyaoMcpClient()
@@ -43,16 +50,34 @@ class OpeningAuctionService:
                       id='_opening_auction_performance', coalesce=True, max_instances=1, misfire_grace_time=300)
 
     def recover_today(self):
-        """重启只补当天尚有意义的阶段，绝不在开盘后补采竞价。"""
+        """启动时自动补齐最新应出晚间报告的交易日；绝不在开盘后补采竞价。"""
         if not self.enabled:
             return
         current = self.now()
-        if current.time() >= self.evening_summary_time:
-            self.run_stage('evening_summary')
+        self._recover_latest_evening_report(current)
         if current.time() >= self.opening_auction_time:
             self.run_stage('opening_auction')
         if current.time() >= time(15, 15):
             self.refresh_performance()
+
+    def _recover_latest_evening_report(self, current):
+        """检查最新应出晚间报告的交易日：无记录则补采生成，已有摘要未成功则补生成。"""
+        try:
+            context = self.get_trading_day(current.date())
+        except Exception as exc:
+            LOGGER.warning('启动检查晚间报告跳过(交易日历不可用): day=%s error_type=%s',
+                           current.date().isoformat(), type(exc).__name__)
+            return
+        target_day = (current.date() if context['is_trading_day'] and current.time() >= self.evening_summary_time
+                      else context['previous_trading_day'])
+        record = self.repository.get_daily_record('evening_summary', target_day.isoformat())
+        if record and record['status'] == 'success':
+            return
+        if record and record['raw_data_path'] and record['status'] in ('analysis_failed', 'awaiting_analysis', 'interrupted'):
+            self.generate_evening_report(target_day)
+            return
+        if record is None or (not record['raw_data_path'] and record['status'] in ('failed', 'missing_configuration', 'interrupted')):
+            self.run_stage('evening_summary', retry=record is not None, target_day=target_day)
 
     def retry_opening_auction(self):
         """仅重试当天因竞价数据未就绪而暂停的选股任务。"""
@@ -61,16 +86,16 @@ class OpeningAuctionService:
         if record and record['status'] == 'data_not_ready':
             self.run_stage('opening_auction', retry=True)
 
-    def run_stage(self, kind, retry=False):
+    def run_stage(self, kind, retry=False, target_day=None):
         """按交易日和时间窗口执行复盘或竞价选股，并保存阶段结果。"""
         if kind not in ('evening_summary', 'opening_auction'):
             raise ValueError('未知的复盘阶段')
         if not self.enabled or (self.stop_event and self.stop_event.is_set()):
             return
         current = self.now()
-        day = current.date()
+        day = target_day if (kind == 'evening_summary' and target_day is not None) else current.date()
         due = self.evening_summary_time if kind == 'evening_summary' else self.opening_auction_time
-        if current.time() < due:
+        if target_day is None and current.time() < due:
             return
         record_id = self.repository.create_daily_record(kind, day.isoformat(), current.isoformat(), retry)
         if record_id is None:
@@ -86,25 +111,15 @@ class OpeningAuctionService:
                 self._finish(record_id, 'missed', '已过竞价分析窗口，不补采开盘后的数据')
                 return
             if kind == 'evening_summary':
-                next_day = context.get('next_trading_day')
-                if next_day is None:
-                    days = MarketProvider(self.settings['market']).trading_calendar()
-                    next_day = next((value for value in sorted(days) if value > day), None)
-                if next_day is None:
-                    raise RuntimeError('交易日历未覆盖下一交易日')
-                self.repository.set_archive_day(record_id, next_day.isoformat())
                 if not self.provider.is_configured():
                     self._finish(record_id, 'missing_configuration', '未配置同花顺 API Key')
                     return
                 payload = self.provider.collect_evening_summary(day)
-                self.repository.save_raw_data(record_id, payload, self.now().isoformat())
-                result = self.rules.evening_summary(day.isoformat(), payload)
-                if result is None:
-                    self._finish(record_id, 'awaiting_rules', '行情已保存，复盘规则待定义', payload)
-                    return
-                if not isinstance(result, dict) or not isinstance(result.get('summary'), str):
-                    raise ValueError('复盘规则输出格式无效')
-                result['watch_symbols'] = self._validate_symbols(result.get('watch_symbols'))
+                summary = EveningMarketSummary().build(
+                    day.isoformat(), payload, previous_day=context['previous_trading_day'].isoformat())
+                self.repository.save_evening_data(record_id, payload, summary, self.now().isoformat())
+                self._generate_evening_report(record_id, day.isoformat())
+                return
             else:
                 previous = context['previous_trading_day'].isoformat()
                 source = self.repository.get_daily_record('evening_summary', previous)
@@ -112,6 +127,9 @@ class OpeningAuctionService:
                 if source is None or source['status'] != 'success':
                     reason = '上一交易日复盘尚未就绪，等待复盘规则或数据' if source else '缺少上一交易日复盘，不使用更早的结果代替'
                     self._finish(record_id, 'blocked', reason, source=source_id)
+                    return
+                if source['result'] and source['result'].get('report_only'):
+                    self._finish(record_id, 'blocked', '晚间报告仅作事实解释，竞价选股规则尚未接入', source=source_id)
                     return
                 symbols = self._validate_symbols(source['watch_symbols'])
                 if not self.provider.is_configured():
@@ -137,9 +155,18 @@ class OpeningAuctionService:
                                         for stock in result['selected_stocks']])
             result['rules_version'] = self.rules.version
             self._finish(record_id, 'success', payload=payload, result=result, source=source_id)
-        except Exception:
-            # 不保存第三方异常原文：HTTP异常/响应中可能带鉴权或账户信息。
+        except Exception as exc:
+            # 不保存或打印第三方异常原文：HTTP异常/响应中可能带鉴权或账户信息。
+            LOGGER.warning('集合竞价阶段执行失败: kind=%s day=%s error_type=%s', kind, day.isoformat(), type(exc).__name__)
             self._finish(record_id, 'failed', '日历、数据采集或规则执行失败；未产生有效结果', payload, source=source_id)
+
+    def generate_evening_report(self, day):
+        """基于已落盘事实摘要生成晚间报告；不重新请求 MCP 或覆盖成功报告。"""
+        record_id = self.repository.restart_evening_analysis(day.isoformat(), self.now().isoformat())
+        if record_id is None:
+            raise ValueError('记录不存在、正在执行、已成功或没有可重试摘要')
+        self._generate_evening_report(record_id, day.isoformat())
+        return self.repository.get_daily_record('evening_summary', day.isoformat())
 
     def refresh_performance(self):
         """收盘后补齐入选标的 T 至 T+3 日线，休市和缺失价格保持为空。"""
@@ -213,6 +240,10 @@ class OpeningAuctionService:
             raise LookupError('执行记录不存在')
         return row
 
+    def get_evening_summary(self, day):
+        """按实际行情日期读取晚间资料；无记录也不依赖远端日历。"""
+        return {'day': day.isoformat(), 'record': self.repository.get_daily_record('evening_summary', day.isoformat())}
+
     def get_day(self, day):
         """配对所选日期的竞价记录与上一交易日复盘，避免跨日错配。"""
         context = self.get_trading_day(day)
@@ -223,6 +254,27 @@ class OpeningAuctionService:
                 'is_trading_day': context['is_trading_day'], 'opening_auction': opening_auction,
                 'evening_summary': evening_summary,
                 'stock_performance': self.repository.list_performance(selection_date=day.isoformat())}
+
+    def _generate_evening_report(self, record_id, day):
+        """重新读取已保存的阶段摘要；报告失败不影响统计资料。"""
+        try:
+            record = self.repository.get_daily_record('evening_summary', day)
+            if record is None or not record.get('raw_markdown'):
+                raise ValueError('缺少已落盘摘要')
+            summary = record['payload']['market_summary']
+            if (summary['sentiment']['limit_up_count'] is None and
+                    not any(item['close'] is not None for item in summary['indices'])):
+                raise ValueError('没有可分析的目标交易日行情')
+            result = self.reporter.generate(record['raw_markdown'], day)
+            # 决策字段始终由程序设置，模型不能生成观察池或修改统计。
+            result.update(watch_symbols=[], selected_stocks=[], report_only=True, rules_version=self.rules.version)
+            self._finish(record_id, 'success', result=result)
+        except FileNotFoundError as exc:
+            LOGGER.warning('晚间报告跳过(缺少执行环境或文件): day=%s filename=%s', day, exc.filename)
+            self._finish(record_id, 'awaiting_analysis', '行情摘要已保存，运行环境未安装 Codex CLI')
+        except Exception as exc:
+            LOGGER.warning('晚间报告生成失败: day=%s error_type=%s', day, type(exc).__name__)
+            self._finish(record_id, 'analysis_failed', '行情摘要已保存；报告生成失败，请检查 Codex 登录、额度或输出格式后重试')
 
     def _finish(self, record_id, status, reason='', payload=None, result=None, source=None):
         """记录阶段结束时间并保存结果及前序复盘关联。"""

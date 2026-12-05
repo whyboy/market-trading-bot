@@ -13,7 +13,7 @@ services:
       - trading-data:/app/backend/dev/data
       - trading-logs:/app/backend/dev/logs
       - ./backend/dev/market_trading_bot/config:/app/backend/dev/market_trading_bot/config:ro
-    stop_grace_period: 2m
+    stop_grace_period: 6m
     logging:
       driver: json-file
       options:
