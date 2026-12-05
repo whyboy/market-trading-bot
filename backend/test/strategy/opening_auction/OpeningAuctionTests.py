@@ -12,6 +12,7 @@ from market_trading_bot.repository.OpeningAuctionRepository import OpeningAuctio
 from market_trading_bot.service.OpeningAuctionService import OpeningAuctionService
 from market_trading_bot.strategy.opening_auction.FuyaoMcpClient import FuyaoMcpClient
 from market_trading_bot.strategy.opening_auction.OpeningAuctionStrategy_v1 import OpeningAuctionStrategy_v1
+from market_trading_bot.task.OpeningAuctionTask import OpeningAuctionTask
 from market_trading_bot.TaskScheduler import TaskScheduler
 from pathlib import Path
 from strategy.opening_auction.EveningMarketSummaryTests import evening_payload
@@ -212,14 +213,14 @@ class OpeningAuctionTests(unittest.TestCase):
 
     def test_configurable_china_time_cron_and_disabled_mode(self):
         timer = BackgroundScheduler(timezone=SHANGHAI)
-        self.service.register_jobs(timer)
+        OpeningAuctionTask(self.service).register_jobs(timer)
         for kind, hour, minute in [('evening_summary', 23, 0), ('opening_auction', 9, 25)]:
             job = timer.get_job('_opening_auction_' + kind)
             first = job.trigger.get_next_fire_time(None, self.current.replace(hour=0))
             self.assertEqual((first.hour, first.minute, first.utcoffset()), (hour, minute, timedelta(hours=8)))
         disabled = OpeningAuctionService(self.root, {'opening_auction': {'enabled': False}})
         empty = BackgroundScheduler(timezone=SHANGHAI)
-        disabled.register_jobs(empty)
+        OpeningAuctionTask(disabled).register_jobs(empty)
         disabled.run_stage('evening_summary')
         self.assertEqual(empty.get_jobs(), [])
         self.assertEqual(self.service.repository.list_daily_records(), [])
@@ -340,8 +341,10 @@ class OpeningAuctionTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[3] / 'dev'
         evening_summary = Mock()
         evening_summary.enabled = True
+        evening_summary.evening_summary_time = datetime(2026, 12, 4, 23, 0, tzinfo=SHANGHAI).time()
+        evening_summary.opening_auction_time = datetime(2026, 12, 4, 9, 25, tzinfo=SHANGHAI).time()
         def add_job(function, *args, **kwargs):
-            if function is evening_summary.recover_today:
+            if kwargs.get('id') == '_opening_auction_startup':
                 events.append('evening_summary_recovery')
         # 独立临时配置和锁，不触及部署数据；不启动真实调度线程。
         config = self.root / 'market_trading_bot/config'
@@ -425,7 +428,7 @@ class OpeningAuctionTests(unittest.TestCase):
             ]}}],
         }
         self.monday()
-        self.service.auction_task.run()
+        OpeningAuctionTask(self.service).run_opening_auction()
         row = self.service.repository.get_daily_record('opening_auction', '2026-12-07')
         self.assertEqual(row['status'], 'success')
         self.assertEqual(set(row['result']['strategies'].keys()), {'v1', 'v2'})

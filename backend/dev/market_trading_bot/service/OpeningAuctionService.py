@@ -11,9 +11,6 @@ from market_trading_bot.strategy.opening_auction.EveningScoringEngine import Eve
 from market_trading_bot.strategy.opening_auction.FuyaoMcpClient import FuyaoMcpClient
 from market_trading_bot.strategy.opening_auction.OpeningAuctionStrategy_v1 import OpeningAuctionStrategy_v1
 from market_trading_bot.strategy.opening_auction.OpeningAuctionStrategy_v2 import OpeningAuctionStrategy_v2
-from market_trading_bot.task.EveningReviewTask import EveningReviewTask
-from market_trading_bot.task.OpeningAuctionTask import OpeningAuctionTask
-from market_trading_bot.task.PerformanceBackfillTask import PerformanceBackfillTask
 
 LOGGER = logging.getLogger(__name__)
 
@@ -38,9 +35,6 @@ class OpeningAuctionService:
         self.opening_auction_deadline = time.fromisoformat(self.config.get('opening_auction_deadline', '09:30'))
         if not self.opening_auction_time < self.opening_auction_deadline < self.evening_summary_time:
             raise ValueError('复盘时间须晚于选股截止时间，选股截止时间须晚于开始时间')
-        self.evening_task = EveningReviewTask(self)
-        self.auction_task = OpeningAuctionTask(self)
-        self.performance_task = PerformanceBackfillTask(self)
 
     @property
     def enabled(self):
@@ -50,31 +44,6 @@ class OpeningAuctionService:
     def rules_version(self):
         return '+'.join(strategy.version for strategy in self.strategies) if self.strategies else 'unconfigured'
 
-    def register_jobs(self, timer):
-        """注册晚间复盘、早盘双轨竞价和 T+3 回填定时任务，并标记上次中断记录。"""
-        if not self.enabled:
-            return
-        self.repository.interrupt_running(self.now().isoformat())
-        timer.add_job(
-            self.evening_task.run, 'cron',
-            hour=self.evening_summary_time.hour, minute=self.evening_summary_time.minute, second=self.evening_summary_time.second,
-            id='_opening_auction_evening_summary', coalesce=True, max_instances=1, misfire_grace_time=300,
-        )
-        timer.add_job(
-            self.auction_task.run, 'cron',
-            hour=self.opening_auction_time.hour, minute=self.opening_auction_time.minute, second=self.opening_auction_time.second,
-            id='_opening_auction_opening_auction', coalesce=True, max_instances=1, misfire_grace_time=30,
-        )
-        # 只对竞价终态 not_ready 做窗口内补取，不重试鉴权/规则/依赖失败。
-        timer.add_job(
-            self.auction_task.retry_if_not_ready, 'interval', seconds=20,
-            id='_opening_auction_retry', coalesce=True, max_instances=1, misfire_grace_time=10,
-        )
-        timer.add_job(
-            self.performance_task.run, 'cron', hour=15, minute=15,
-            id='_opening_auction_performance', coalesce=True, max_instances=1, misfire_grace_time=300,
-        )
-
     def recover_today(self):
         """启动时自动补齐最新应出晚间报告的交易日；绝不在开盘后补采竞价。"""
         if not self.enabled:
@@ -82,9 +51,9 @@ class OpeningAuctionService:
         current = self.now()
         self._recover_latest_evening_report(current)
         if current.time() >= self.opening_auction_time:
-            self.auction_task.run()
+            self.run_stage('opening_auction')
         if current.time() >= time(15, 15):
-            self.performance_task.run()
+            self.refresh_performance()
 
     def _recover_latest_evening_report(self, current):
         """检查最新应出晚间报告的交易日：无记录则补采生成，已有摘要未成功则补生成。"""

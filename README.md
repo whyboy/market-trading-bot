@@ -85,9 +85,7 @@ market-trading-bot/
 │   │       │   ├── TradingTask.py          # 单次策略执行及状态更新
 │   │       │   ├── DailyAccountSettlementTask.py  # 按配置时间更新估值
 │   │       │   ├── DailySummaryTask.py    # 按配置时间汇总并发送日报
-│   │       │   ├── EveningReviewTask.py   # 23:00 晚间复盘与启动恢复
-│   │       │   ├── OpeningAuctionTask.py  # 09:25 早盘 V1/V2 双轨竞价与重试
-│   │       │   └── PerformanceBackfillTask.py  # 15:15 回填 T..T+3 表现
+│   │       │   └── OpeningAuctionTask.py  # 统一注册晚间复盘、早盘 V1/V2 竞价与 T+3 回填定时任务
 │   │       ├── strategy/                  # 策略实现
 │   │       │   ├── etf_rotation/
 │   │       │   │   ├── ETFRotationStrategy.py
