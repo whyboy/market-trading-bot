@@ -243,6 +243,15 @@ class OpeningAuctionRepository:
                     SELECT selection_date, 'evening_ab', symbol, day_offset, trade_date, open_price, close_price FROM stock_performance;
                     DROP TABLE stock_performance;
                     ALTER TABLE stock_performance_v2 RENAME TO stock_performance;''')
+        connection.executescript('''CREATE VIEW IF NOT EXISTS v_perf_evening_ab AS
+            SELECT selection_date, symbol, day_offset, trade_date, open_price, close_price
+            FROM stock_performance WHERE strategy_id = 'evening_ab';
+            CREATE VIEW IF NOT EXISTS v_perf_opening_auction_v1 AS
+            SELECT selection_date, symbol, day_offset, trade_date, open_price, close_price
+            FROM stock_performance WHERE strategy_id = 'v1';
+            CREATE VIEW IF NOT EXISTS v_perf_opening_auction_v2 AS
+            SELECT selection_date, symbol, day_offset, trade_date, open_price, close_price
+            FROM stock_performance WHERE strategy_id = 'v2';''')
         return connection
 
     def _path(self, day, filename):

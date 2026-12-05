@@ -436,3 +436,8 @@ class OpeningAuctionTests(unittest.TestCase):
         self.assertEqual([item['symbol'] for item in row['result']['strategies']['v2']['selected_stocks']], ['600201.SH'])
         perf = self.service.repository.list_performance(selection_date='2026-12-07')
         self.assertEqual({(item['strategy_id'], item['symbol']) for item in perf}, {('v1', '600101.SH'), ('v2', '600201.SH')})
+        with self.service.repository._connect() as connection:
+            v1_rows = {row['symbol'] for row in connection.execute('SELECT symbol FROM v_perf_opening_auction_v1').fetchall()}
+            v2_rows = {row['symbol'] for row in connection.execute('SELECT symbol FROM v_perf_opening_auction_v2').fetchall()}
+        self.assertEqual(v1_rows, {'600101.SH'})
+        self.assertEqual(v2_rows, {'600201.SH'})
