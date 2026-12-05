@@ -94,6 +94,7 @@ class EveningReportTests(unittest.TestCase):
         def process(command, **kwargs):
             self.assertEqual(command[0], 'codex')
             self.assertIn('--ignore-user-config', command)
+            self.assertEqual(command[command.index('--model') + 1], 'configured-model')
             self.assertIn('read-only', command)
             self.assertTrue(kwargs['start_new_session'])
             self.assertNotIn('shell', kwargs)
@@ -103,9 +104,10 @@ class EveningReportTests(unittest.TestCase):
             mock.returncode = 0
             mock.__enter__ = Mock(return_value=mock)
             mock.__exit__ = Mock(return_value=False)
+            mock.communicate.side_effect = lambda prompt, timeout: self.assertEqual(timeout, 45)
             return mock
         with patch('market_trading_bot.strategy.opening_auction.CodexEveningReport.subprocess.Popen', side_effect=process):
-            result = CodexEveningReport().generate('摘要事实', '2026-12-04')
+            result = CodexEveningReport({'model': 'configured-model', 'timeout_seconds': 45}).generate('摘要事实', '2026-12-04')
             self.assertEqual(len(result['sections']), 5)
             self.assertTrue(result['report_only'])
             self.assertEqual(result['watch_symbols'], [])

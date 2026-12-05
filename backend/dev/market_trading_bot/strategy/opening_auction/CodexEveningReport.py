@@ -29,7 +29,7 @@ class CodexEveningReport:
             schema_path = Path(directory) / 'schema.json'
             schema_path.write_text(json.dumps(schema), encoding='utf-8')
             output_path = Path(directory) / 'result.json'
-            command = [self.config.get('executable', 'codex'), 'exec', '--sandbox', 'read-only',
+            command = ['codex', 'exec', '--sandbox', 'read-only',
                        '--ephemeral', '--skip-git-repo-check', '--ignore-user-config',
                        '--output-schema', str(schema_path), '--output-last-message', str(output_path)]
             model = self.config.get('model')

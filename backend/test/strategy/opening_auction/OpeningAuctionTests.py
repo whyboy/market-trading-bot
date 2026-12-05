@@ -14,6 +14,7 @@ from market_trading_bot.strategy.opening_auction.FuyaoMcpClient import FuyaoMcpC
 from market_trading_bot.strategy.opening_auction.OpeningAuctionStrategy import OpeningAuctionStrategy
 from market_trading_bot.TaskScheduler import TaskScheduler
 from pathlib import Path
+from strategy.opening_auction.EveningMarketSummaryTests import evening_payload
 from unittest.mock import Mock, patch
 
 
@@ -46,9 +47,12 @@ class OpeningAuctionTests(unittest.TestCase):
     def enable_rules(self):
         rules = Mock(spec=OpeningAuctionStrategy)
         rules.version = 'test-v1'
-        rules.evening_summary.return_value = {'summary': '测试复盘', 'watch_symbols': ['600519.SH']}
         rules.select_stocks.return_value = {'summary': '测试选股', 'selected_stocks': []}
         self.service.rules = rules
+        # 竞价测试预置未来确定性选股规则产生的观察池，独立于仅解释事实的 Codex 报告。
+        record_id = self.service.repository.create_daily_record('evening_summary', self.current.date().isoformat(), self.current.isoformat())
+        self.service.repository.update_daily_record(record_id=record_id, status='success', reason='',
+            finished_at=self.current.isoformat(), result={'summary': '测试复盘', 'watch_symbols': ['600519.SH']})
         return rules
 
     def test_read_only_views_do_not_create_database(self):
@@ -59,7 +63,7 @@ class OpeningAuctionTests(unittest.TestCase):
     def test_default_evening_summary_preserves_data_without_faking_analysis(self):
         self.service.run_stage('evening_summary')
         record = self.service.repository.get_daily_record('evening_summary', '2026-12-04')
-        self.assertEqual(record['status'], 'awaiting_rules')
+        self.assertEqual(record['status'], 'analysis_failed')
         self.assertIsNone(record['result'])
         self.assertEqual(record['payload']['trade_date'], '2026-12-04')
         self.service.run_stage('evening_summary')
@@ -95,8 +99,8 @@ class OpeningAuctionTests(unittest.TestCase):
         self.provider.collect_opening_auction.assert_not_called()
 
     def test_missing_previous_day_never_uses_older_evening_summary(self):
-        self.enable_rules()
         self.current = datetime(2026, 12, 3, 23, tzinfo=SHANGHAI)
+        self.enable_rules()
         self.service.run_stage('evening_summary')
         self.monday()
         self.service.run_stage('opening_auction')
@@ -174,7 +178,7 @@ class OpeningAuctionTests(unittest.TestCase):
         self.service.repository.create_daily_record('opening_auction', '2026-12-07', self.current.isoformat())
         self.service.repository.interrupt_running(self.current.isoformat())
         self.assertEqual(self.service.repository.get_daily_record('opening_auction', '2026-12-07')['status'], 'interrupted')
-        self.assertEqual(self.service.repository.get_daily_record('evening_summary', '2026-12-04')['status'], 'awaiting_rules')
+        self.assertEqual(self.service.repository.get_daily_record('evening_summary', '2026-12-04')['status'], 'analysis_failed')
         self.assertIsNone(self.service.repository.create_daily_record('evening_summary', '2026-12-04', self.current.isoformat()))
 
     def test_concurrent_triggers_only_collect_once(self):
@@ -284,11 +288,12 @@ class OpeningAuctionTests(unittest.TestCase):
         self.assertEqual(missing['evening_summary_day'], '2026-12-07')
 
     def test_analysis_error_keeps_raw_markdown_without_analysis_report(self):
-        rules = self.enable_rules()
-        rules.evening_summary.side_effect = RuntimeError('analysis unavailable')
+        self.provider.collect_evening_summary.return_value = evening_payload()
+        self.service.reporter = Mock()
+        self.service.reporter.generate.side_effect = RuntimeError('analysis unavailable')
         self.service.run_stage('evening_summary')
         row = self.service.repository.get_daily_record('evening_summary', '2026-12-04')
-        self.assertEqual(row['status'], 'failed')
+        self.assertEqual(row['status'], 'analysis_failed')
         self.assertEqual(row['archive_day'], '2026-12-07')
         self.assertIsNotNone(row['payload'])
         self.assertIsNone(row['analysis_path'])

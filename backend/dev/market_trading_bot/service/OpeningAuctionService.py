@@ -16,7 +16,7 @@ class OpeningAuctionService:
         self.settings = settings
         self.config = settings.get('opening_auction', {})
         report_config = self.config.get('codex', {})
-        self.reporter = reporter or (CodexEveningReport(report_config) if report_config.get('enabled', False) else None)
+        self.reporter = reporter if reporter is not None else CodexEveningReport(report_config)
         self.now = now or (lambda: datetime.now(SHANGHAI))
         self.calendar_context = calendar_context or (lambda: None)
         self.provider = provider or FuyaoMcpClient()
@@ -104,16 +104,8 @@ class OpeningAuctionService:
                 summary = EveningMarketSummary().build(
                     day.isoformat(), payload, previous_day=context['previous_trading_day'].isoformat())
                 self.repository.save_evening_data(record_id, payload, summary, self.now().isoformat())
-                if self.reporter is not None:
-                    self._generate_evening_report(record_id, day.isoformat())
-                    return
-                result = self.rules.evening_summary(day.isoformat(), payload)
-                if result is None:
-                    self._finish(record_id, 'awaiting_rules', '行情已保存，复盘规则待定义', payload)
-                    return
-                if not isinstance(result, dict) or not isinstance(result.get('summary'), str):
-                    raise ValueError('复盘规则输出格式无效')
-                result['watch_symbols'] = self._validate_symbols(result.get('watch_symbols'))
+                self._generate_evening_report(record_id, day.isoformat())
+                return
             else:
                 previous = context['previous_trading_day'].isoformat()
                 source = self.repository.get_daily_record('evening_summary', previous)
@@ -155,8 +147,6 @@ class OpeningAuctionService:
 
     def regenerate_evening_summary(self, day):
         """供本机维护命令重试已有摘要；不重新请求 MCP 或覆盖成功报告。"""
-        if self.reporter is None:
-            raise RuntimeError('未启用 Codex 报告生成')
         record_id = self.repository.restart_evening_analysis(day.isoformat(), self.now().isoformat())
         if record_id is None:
             raise ValueError('记录不存在、正在执行、已成功或没有可重试摘要')

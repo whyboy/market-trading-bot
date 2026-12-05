@@ -29,8 +29,6 @@
     "opening_auction_time": "09:25",
     "opening_auction_deadline": "09:30",
     "codex": {
-      "enabled": true,
-      "executable": "codex",
       "model": "",
       "timeout_seconds": 300
     }
