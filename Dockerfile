@@ -15,18 +15,12 @@ COPY backend/requirements.txt /app/backend/requirements.txt
 RUN pip install --no-cache-dir -r /app/backend/requirements.txt \
     && groupadd --gid 10001 trading \
     && useradd --uid 10001 --gid trading --create-home trading
-ARG CODEX_VERSION=0.162.1
-COPY deploy/install_codex.py /tmp/install_codex.py
-RUN python /tmp/install_codex.py "${CODEX_VERSION}" \
-    && rm /tmp/install_codex.py
-ENV CODEX_HOME=/home/trading/.codex
 COPY backend/main.py /app/backend/main.py
 COPY backend/dev/market_trading_bot/ /app/backend/dev/market_trading_bot/
 COPY --from=frontend /build/frontend/dist/ /app/frontend/dist/
-RUN mkdir -p /app/backend/dev/data /app/backend/dev/logs /home/trading/.codex \
-    && chown -R trading:trading /app/backend/dev/data /app/backend/dev/logs /home/trading/.codex
+RUN mkdir -p /app/backend/dev/data /app/backend/dev/logs \
+    && chown -R trading:trading /app/backend/dev/data /app/backend/dev/logs
 USER trading
-RUN codex --version
 EXPOSE 8091
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8091/api/strategies', timeout=3)"

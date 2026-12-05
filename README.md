@@ -475,12 +475,23 @@ Python 使用 `subprocess` 调用 `codex exec`，通过标准输入传入保存�
 
 `opening_auction.codex` 配置项：`model`（空字符串使用 CLI 默认模型）、`timeout_seconds`（默认 300）。晚间报告固定调用 PATH 中的 `codex`，整体策略开关仍使用 `opening_auction.enabled`。本机运行需先在同一运行用户下安装 Codex CLI 并完成 `codex login`，用 `codex login status` 检查登录。生成使用账号对应的 Codex 额度，并非本地离线推理。
 
-Docker 镜像从官方 npm Linux 发布包提取固定版本 Codex 原生 CLI，校验 SHA-512 后安装，支持 amd64/arm64，无需 Node.js 运行时。登录保存在专用 `codex-auth` 数据卷中。宿主机的安装和登录不会自动进入容器。首次使用需单独登录（不需要复制或打印凭据）：
+Codex CLI 是运行环境的前置依赖。已在运行 Python 调度的同一环境、同一用户下安装并登录时，直接复用现有安装即可。启动前确认：
 
 ```bash
-docker compose run --rm --entrypoint codex trading login --device-auth
-docker compose run --rm --entrypoint codex trading login status
+codex --version
+codex login status
 ```
+
+首次使用时，按 [Codex CLI 官方说明](https://learn.chatgpt.com/docs/non-interactive-mode)安装并执行 `codex login`。Python 固定从 PATH 查找 `codex`，无需在项目中配置安装路径。
+
+**Docker 是独立运行环境。** 宿主机安装并登录 Codex，并不意味着容器中可用。使用 Docker 生成报告时，需要自行在容器运行环境提供 Codex CLI、配置 PATH，并为运行 Python 的用户提供可用登录（例如准备自定义基础镜像，或挂载同架构 Linux 原生程序与登录目录）。配置后检查：
+
+```bash
+docker compose exec trading codex --version
+docker compose exec trading codex login status
+```
+
+默认 Docker 镜像仅提供 Python 服务和前端，Codex 由部署环境准备；CLI 尚未配置时仍会采集行情和保存统计，报告处于等待生成状态。
 
 缺少 CLI 时记录 `awaiting_analysis`，生成超时、未登录或输出不合格时记录 `analysis_failed`。统计摘要与原始响应保留，页面继续显示统计。修复运行环境后，按实际行情日期重试已有摘要，不重新请求 MCP、不覆盖成功报告：
 
@@ -488,7 +499,7 @@ docker compose run --rm --entrypoint codex trading login status
 # 本机
 PYTHONPATH=backend/dev python -m market_trading_bot.strategy.opening_auction.regenerate_evening_summary 2026-12-04
 
-# Docker：使用相同镜像、数据卷和 Codex 登录卷
+# Docker：容器已配置 Codex CLI 和登录后
 docker compose exec trading python -m market_trading_bot.strategy.opening_auction.regenerate_evening_summary 2026-12-04
 ```
 
