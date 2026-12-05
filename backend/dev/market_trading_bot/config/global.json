@@ -27,7 +27,13 @@
     "enabled": true,
     "evening_summary_time": "23:00",
     "opening_auction_time": "09:25",
-    "opening_auction_deadline": "09:30"
+    "opening_auction_deadline": "09:30",
+    "codex": {
+      "enabled": true,
+      "executable": "codex",
+      "model": "",
+      "timeout_seconds": 300
+    }
   },
   "schedule": {
     "calendar_time": "07:50",

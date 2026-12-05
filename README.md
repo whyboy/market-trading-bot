@@ -435,14 +435,14 @@ npm run build --prefix frontend
 
 策略分为晚间复盘和早晨选股两个阶段，均使用北京时间：
 
-- **交易日晚上 23:00**：采集当日市场数据，进行每日复盘，为下一交易日准备观察名单。
+- **交易日晚上 23:00**：采集当日行情，由 Python 统计并保存事实摘要，再调用本机 Codex CLI 生成晚间观察报告。
 - **下一交易日早晨 09:25**：结合上一交易日的复盘结果和开盘集合竞价数据进行选股；竞价数据只在 09:25 至 09:30 的窗口内采集，周末及节假日跳过。
 
-数据来源为**同花顺金融数据 MCP**：晚间采集涨停池、跌停池、炸板池和连板天梯，早晨采集观察标的的集合竞价快照。接入方式及可用功能见 [MCP 使用说明](backend/dev/market_trading_bot/strategy/opening_auction/opening-auction-prompt.md)。
+数据来源为**同花顺金融数据 MCP**：晚间采集涨停池、跌停池、炸板池、连板天梯、全市场快照和主要指数日线；早晨竞价采集仍需后续确定性选股规则提供观察标的。接入方式及可用功能见 [MCP 使用说明](backend/dev/market_trading_bot/strategy/opening_auction/opening-auction-prompt.md)。
 
-当前已完成数据采集、两阶段调度和执行记录查询，具体复盘与选股规则后续补充；规则未配置时显示待定义，暂不产出选股结论或自动交易。早晨选股依赖上一交易日的成功复盘结果。
+晚间报告包含大盘概览、市场情绪、题材与梯队、风险与缺失数据、次日待验证假设。统计和指标口径由 Python 固定，Codex 只解释事实，不生成评分、仓位或选股名单。题材仅按涨停原因原文分组，不等同于已确认主线。新闻、事件历史、五维评分和竞价验证规则待后续实现；报告标记为 `report_only`，不会触发早晨选股或自动交易。
 
-访问 `/opening-auction` 按日期查看结果：顶部日期栏支持左右滑动，默认当天；同时展示当天09:25竞价结果与上一交易日23:00复盘结果，也可用日期选择器查看更早日期。数据源密钥通过环境变量 `HITHINK_FINANCE_API_KEY` 配置，调度时间位于 `config/global.json` 的 `opening_auction` 配置项。
+访问 `/opening-auction` 默认查看所选行情日期的晚间统计和报告，可切换至“次日竞价配对”查看该日竞价与上一交易日晚间资料。`/api/opening-auction/evening-summary?day=YYYY-MM-DD` 按实际数据日期只读查询，不依赖远端日历；没有记录时返回 `record: null`。数据源密钥通过环境变量 `HITHINK_FINANCE_API_KEY` 配置，调度时间位于 `config/global.json` 的 `opening_auction` 配置项。
 
 集合竞价阶段标识统一为 `evening_summary`（晚间复盘）和 `opening_auction`（早晨竞价）；时间配置为 `evening_summary_time`、`opening_auction_time`、`opening_auction_deadline`，默认分别为23:00、09:25、09:30。记录详情路径为 `/api/opening-auction/daily-records/{kind}/{day}`，其中 `kind` 使用上述阶段标识，数据库文件为 `opening_auction/opening_auction.sqlite3`。
 
@@ -455,13 +455,41 @@ npm run build --prefix frontend
 data/opening_auction/
 ├── opening_auction.sqlite3
 └── 2026-12-07/
+    ├── 2026-12-07_evening_source.json
     ├── 2026-12-07_raw_data.md
     ├── 2026-12-07_evening_summary_data.md
     └── 2026-12-07_opening_auction_data.md
 ```
 
-`raw_data.md` 分节保存晚间和早晨的 MCP 原始 JSON，重试更新对应章节，不覆盖另一阶段。两个分析文件保存分析正文及结构化结果，规则未配置时不创建空报告。
+`evening_source.json` 保留晚间完整 MCP 响应；`raw_data.md` 的晚间章节保存 Python 聚合的事实摘要、工具参数和请求标识，早晨章节仍保存竞价原始资料。两个阶段互不覆盖。Codex 读取已落盘的晚间章节，Python 校验输出后将正文、结构化章节、Prompt 版本和输入 SHA-256 保存到 `evening_summary_data.md`。
+
+指数涨跌幅由指定交易日及上一交易日收盘计算，涨跌家数和成交额仅使用完整、同日快照中的有效成交记录。炸板率口径为炸板池家数除以涨停池和炸板池的去重并集家数；空分母不计算。过期、缺失和不完整来源显示为缺失，不补零，不由 AI 猜测。
 
 `service/OpeningAuctionService.py` 统一负责执行和查询；`repository/OpeningAuctionRepository.py` 统一负责数据库及 Markdown 读写。SQLite 的 `daily_records` 表保存执行状态、数据日期、归档日期、文件路径、前序关联和结构化观察/选股名单，不重复保存原始数据与分析正文；`stock_performance` 按入选日期、证券代码、T 至 T+3 交易日偏移保存开盘价和收盘价。
 
-每个入选标的预建 T 至 T+3 四条跟踪记录，缺失价格保持为空；每日15:15通过 MCP 不复权日线补齐已完成交易日价格，晚启动时补做。停牌或缺数据不会填成零，也不会超出 T+3。当前没有真实 AI 分析规则和自动买卖，尚不会产生实际选股跟踪记录。
+每个入选标的预建 T 至 T+3 四条跟踪记录，缺失价格保持为空；每日15:15通过 MCP 不复权日线补齐已完成交易日价格，晚启动时补做。停牌或缺数据不会填成零，也不会超出 T+3。当前晚间报告不提供选股结果，也不自动买卖，因此尚不会产生实际选股跟踪记录。
+
+### Codex 晚间报告运行配置
+
+Python 使用 `subprocess` 调用 `codex exec`，通过标准输入传入保存的阶段摘要，使用临时工作目录、只读沙箱、独立会话和 JSON Schema。报告限时生成，超时终止整个子进程组；不向网页或数据库暴露 CLI 诊断原文。每份报告保留输入摘要哈希和 Prompt 版本。模型输出不能覆盖统计或决策字段。
+
+`opening_auction.codex` 配置项：`enabled`（默认 true）、`executable`（默认 `codex`）、`model`（空字符串使用 CLI 默认模型）、`timeout_seconds`（默认 300）。本机运行需先在同一运行用户下安装 Codex CLI 并完成 `codex login`，用 `codex login status` 检查登录。生成使用账号对应的 Codex 额度，并非本地离线推理。
+
+Docker 镜像已安装固定版本 Codex CLI，登录保存在专用 `codex-auth` 数据卷中。宿主机的安装和登录不会自动进入容器。首次使用需单独登录（不需要复制或打印凭据）：
+
+```bash
+docker compose run --rm --entrypoint codex trading login --device-auth
+docker compose run --rm --entrypoint codex trading login status
+```
+
+缺少 CLI 时记录 `awaiting_analysis`，生成超时、未登录或输出不合格时记录 `analysis_failed`。统计摘要与原始响应保留，页面继续显示统计。修复运行环境后，按实际行情日期重试已有摘要，不重新请求 MCP、不覆盖成功报告：
+
+```bash
+# 本机
+PYTHONPATH=backend/dev python -m market_trading_bot.strategy.opening_auction.regenerate_evening_summary 2026-12-04
+
+# Docker：使用相同镜像、数据卷和 Codex 登录卷
+docker compose exec trading python -m market_trading_bot.strategy.opening_auction.regenerate_evening_summary 2026-12-04
+```
+
+前端预览见 [晚间复盘页面](docs/previews/evening-review-desktop.png) 和 [手机页面](docs/previews/evening-review-mobile.png)，均明确标注演示数据，不代表真实行情。

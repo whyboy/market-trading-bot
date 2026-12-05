@@ -56,15 +56,17 @@ PY
 | 适配器方法 | 实际使用的 MCP 工具 |
 |---|---|
 | `collect_evening_summary(day)` | `get_a_share_special_data_limit_up_pool`、`get_a_share_special_data_limit_down_pool`、`get_a_share_special_data_limit_break_pool`、`get_a_share_special_data_limit_up_ladder` |
+| `collect_market_snapshot()` | `get_a_share_prices_snapshot`，完整分页快照 |
+| `collect_index_history(symbol, day)` | `get_a_share_index_prices_historical`，最近 40 个自然日日线 |
 | `collect_opening_auction(day, symbols)` | `get_a_share_auction_snapshot` |
 | `collect_daily_prices(symbol, start_day, end_day)` | `get_a_share_prices_historical`，读取不复权日线 |
 
 晚间采集校验股票池分页总数及代码唯一性；竞价采集按最多100个代码分批，请求 `stage=final`，仅在返回终态就绪且标的完整时标记 `ready=True`。`day` 用于竞价采集结果的日期标记，不作为历史竞价查询参数。
 
-返回值同时保留工具名、请求参数和 `request_id`；业务响应须满足 `code=0`，不能只根据 HTTP 成功判断数据可用。当前适配器仅连接 A 股服务。
+返回值同时保留工具名、请求参数和 `request_id`；业务响应须满足 `code=0`，不能只根据 HTTP 成功判断数据可用。晚间统计同时连接 A 股与指数服务，按指定日期读取指数日线，避免将当前快照误标为历史日期。全市场快照不支持历史日期，因此历史重跑时会校验上游时间，过期快照不参与统计。
 
 ## 开盘集合竞价策略
 
-待补充。复盘规则、选股条件、排序、买卖时点及风控规则后续讨论；当前 `OpeningAuctionStrategy.evening_summary()` 和 `select_stocks()` 仍返回 `None`。
+晚间资料由 `EveningMarketSummary` 生成确定性统计，`CodexEveningReport` 读取已落盘摘要并按同目录 `evening-summary-prompt.txt` 生成报告。AI 不打分、不提供仓位或选股池。`OpeningAuctionStrategy` 的选股规则仍待实现，晚间事实报告不会自动转为竞价观察池。
 
-原始采集资料与分析正文按计划买入日 T 保存为 Markdown，具体目录和两个数据库表的职责见 [README 资料归档说明](../../../../../README.md#资料归档与价格跟踪)。具体分析 Prompt 仍待补充。
+原始采集资料与分析正文按计划买入日 T 保存为 Markdown，具体目录和两个数据库表的职责见 [README 资料归档说明](../../../../../README.md#资料归档与价格跟踪)。晚间 Prompt 已实现；选股与风控 Prompt 不在本次范围。

@@ -12,8 +12,9 @@ services:
     volumes:
       - trading-data:/app/backend/dev/data
       - trading-logs:/app/backend/dev/logs
+      - codex-auth:/home/trading/.codex
       - ./backend/dev/market_trading_bot/config:/app/backend/dev/market_trading_bot/config:ro
-    stop_grace_period: 2m
+    stop_grace_period: 6m
     logging:
       driver: json-file
       options:
@@ -55,4 +56,5 @@ services:
 volumes:
   trading-data:
   trading-logs:
+  codex-auth:
   trading-gateway-data:
