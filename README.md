@@ -84,17 +84,19 @@ market-trading-bot/
 │   │       ├── task/                      # 调度器管理的一次性任务
 │   │       │   ├── TradingTask.py          # 单次策略执行及状态更新
 │   │       │   ├── DailyAccountSettlementTask.py  # 按配置时间更新估值
-│   │       │   └── DailySummaryTask.py    # 按配置时间汇总并发送日报
+│   │       │   ├── DailySummaryTask.py    # 按配置时间汇总并发送日报
+│   │       │   └── OpeningAuctionTask.py  # 统一注册晚间复盘、早盘 V1/V2 竞价与 T+3 回填定时任务
 │   │       ├── strategy/                  # 策略实现
 │   │       │   ├── etf_rotation/
 │   │       │   │   ├── ETFRotationStrategy.py
 │   │       │   │   └── StrategyData.py      # StrategyData、RankedETF
 │   │       │   └── opening_auction/
-│   │       │       ├── OpeningAuctionStrategy.py
 │   │       │       ├── FuyaoMcpClient.py
 │   │       │       ├── EveningMarketSummary.py
 │   │       │       ├── EveningScoringEngine.py
-│   │       │       ├── CodexEveningReport.py
+│   │       │       ├── EveningReport.py
+│   │       │       ├── OpeningAuctionStrategy_v1.py
+│   │       │       ├── OpeningAuctionStrategy_v2.py
 │   │       │       └── prompt/
 │   │       │           ├── opening-auction-prompt.md
 │   │       │           └── evening-summary-prompt.md
@@ -517,3 +519,37 @@ docker compose exec trading codex login status
 缺少 CLI 时记录 `awaiting_analysis`，生成超时、未登录或输出不合格时记录 `analysis_failed`，服务中途重启时标记为 `interrupted`。统计摘要与原始响应均会保留，页面继续显示统计。
 
 服务部署或重启时会自动检查**最新一个应出晚间报告的交易日**（交易日 23:00 之后为当天，否则为上一交易日）：若尚无记录则自动补采行情并生成报告；若已有事实摘要但报告未成功（`analysis_failed`、`awaiting_analysis`、`interrupted`），则直接基于已有摘要补生成报告，不重复采集 MCP、也不覆盖已成功的报告。不再提供单独的手动命令行脚本。
+
+### 在宿主机生成 Codex 晚间报告
+
+容器通过内部 HTTP 服务调用宿主机已经登录的 Codex，登录凭据不挂载到容器。
+宿主机和容器必须配置同一个随机 `CODEX_REPORT_TOKEN`，请通过权限为 600 的环境文件注入，勿提交到仓库。
+
+在宿主机以已完成 `codex login` 的普通用户运行（使用安装了 backend/requirements.txt 的 Python 环境）：
+
+```bash
+export PYTHONPATH="$PWD/backend/dev"
+# 先载入 CODEX_REPORT_TOKEN；宿主机进程不要设置 CODEX_REPORT_URL。
+python -m uvicorn market_trading_bot.notification.CodexReportServer:create_app \
+  --factory --host 172.17.0.1 --port 8093 --workers 1
+```
+
+`172.17.0.1` 是常见的 Docker 默认 bridge 地址，实际地址请用
+`docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}'` 查询。
+只监听该内部地址，主机防火墙仅允许应用容器网络访问 8093，不添加公网反向代理。
+长期运行请将上述命令交给宿主机进程管理器，配置用户 PATH 中的 Codex 路径与同一令牌。
+可在宿主机设置 `CODEX_REPORT_MODEL` 和 `CODEX_REPORT_TIMEOUT`（默认 300 秒）；容器报告超时应不小于此值。
+
+容器端使用 Compose 覆盖文件，运行前在其环境中载入相同令牌：
+
+```bash
+docker compose -f compose.yaml -f deploy/compose.codex-host.yaml up -d --build trading
+```
+
+服务仅接受固定的 `/report` 请求，包含 `day` 和 `raw_markdown`，不接受命令、路径或模型参数。
+鉴权失败返回 401，输入或输出格式错误返回 422，执行失败返回 502，服务忙或缺少 CLI 返回 503，生成超时返回 504。
+容器再次验证六节报告结构后保存结果。未配置 `CODEX_REPORT_URL` 时仍支持直接调用本机 CLI。
+
+旧版 `evening-facts-v1` 的失败报告在重试时自动从原始 JSON 归档重算摘要和评分，
+不重复采集行情；历史股票池按照查询日期校验，实时快照仍需同日数据。
+缺失行情继续显示为空，不补零、不将实时快照当作历史数据。指数接口采集失败仍需单独检查。

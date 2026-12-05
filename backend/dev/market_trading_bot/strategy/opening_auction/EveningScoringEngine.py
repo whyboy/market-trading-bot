@@ -3,6 +3,7 @@ import math
 from collections import Counter, defaultdict
 from datetime import datetime
 from market_trading_bot.market.MarketProvider import SHANGHAI
+from market_trading_bot.strategy.opening_auction.EveningMarketSummary import EveningMarketSummary
 
 
 class EveningScoringEngine:
@@ -50,6 +51,7 @@ class EveningScoringEngine:
         candidates = self._score_candidates(
             day, sources, limit_up_rows, snapshot_map, market_sentiment, sectors, stock_to_sectors)
         watchlist_by_sector = self._build_watchlist_by_sector(sectors, candidates)
+        sector_scan_pools = self._build_sector_scan_pools(sectors, sources, snapshot_map, limit_up_rows)
         counts = Counter(item['tier'] for item in candidates)
         return {
             'version': self.version,
@@ -60,6 +62,7 @@ class EveningScoringEngine:
             'sectors': sectors,
             'candidates': candidates,
             'watchlist_by_sector': watchlist_by_sector,
+            'sector_scan_pools': sector_scan_pools,
             'summary_counts': {
                 'A': counts.get('A', 0),
                 'B': counts.get('B', 0),
@@ -397,6 +400,55 @@ class EveningScoringEngine:
         ))
         return result
 
+    def _build_sector_scan_pools(self, sectors, sources, snapshot_map, limit_up_rows):
+        """为策略 V2（主线板块早盘扫竞价）预过滤高分主线板块的非涨停成分股扫描池。"""
+        constituents_map = self._parse_sector_constituents(sources.get('sector_constituents'))
+        monitors = self._parse_abnormal_monitors(sources.get('abnormal_monitors'))
+        limit_up_codes = {row.get('thscode') for row in limit_up_rows if row.get('thscode')}
+        pools = []
+        for sector in sectors:
+            score = sector.get('score')
+            if score is None or score < 50.0:
+                continue
+            code = sector.get('thscode')
+            raw_members = constituents_map.get(code, [])
+            ranked = []
+            for member in raw_members:
+                if member in limit_up_codes:
+                    continue
+                monitor_types = monitors.get(member, set())
+                if 1 in monitor_types or 2 in monitor_types:
+                    continue
+                snap = snapshot_map.get(member)
+                if snap:
+                    name = str(snap.get('name') or '')
+                    if 'ST' in name.upper() or '退' in name:
+                        continue
+                    volume = self._number(snap.get('volume'))
+                    amount = self._number(snap.get('amount'))
+                    if volume is None or volume <= 0 or (amount is not None and amount < 50_000_000):
+                        continue
+                    change_pct = self._number(snap.get('price_change_ratio_pct')) or 0.0
+                    ranked.append((change_pct, amount or 0.0, member))
+                else:
+                    ranked.append((0.0, 0.0, member))
+            ranked.sort(key=lambda item: (-item[0], -item[1], item[2]))
+            scan_symbols = [member for _, _, member in ranked[:15]]
+            pools.append({
+                'sector_code': code,
+                'sector_name': sector.get('name'),
+                'sector_score': score,
+                'sector_tier': sector.get('tier'),
+                'sector_tier_key': sector.get('tier_key'),
+                'leader_code': sector.get('leader_code'),
+                'leader_name': sector.get('leader_name'),
+                'scan_symbols': scan_symbols,
+                'scan_count': len(scan_symbols),
+            })
+            if len(pools) >= 5:
+                break
+        return pools
+
     @staticmethod
     def _number(value):
         return value if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else None
@@ -471,10 +523,8 @@ class EveningScoringEngine:
         return {row['thscode']: row for page in pages for row in page.get('data', {}).get('item', []) if row.get('thscode')}
 
     def _limit_up_rows(self, source, day):
-        pages = source.get('pages', []) if isinstance(source, dict) else []
-        if not pages or any(self._day(page.get('data', {}).get('timestamp')) != day for page in pages):
-            return []
-        return [row for page in pages for row in page.get('data', {}).get('item', []) if row.get('thscode')]
+        # 与事实摘要共用日期、完整性和去重校验，避免评分采用不同口径。
+        return EveningMarketSummary()._pool(source, day) or []
 
     def _yesterday_limit_up_premium(self, previous_codes, snapshot_map):
         if not previous_codes or not snapshot_map:

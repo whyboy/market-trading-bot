@@ -1,8 +1,11 @@
 """核对新增 MCP 请求契约和部分来源失败时的保留行为。"""
+import asyncio
+import time
 import unittest
 from datetime import date
 from market_trading_bot.strategy.opening_auction.FuyaoMcpClient import FuyaoMcpClient
-from unittest.mock import patch
+from mcp import types
+from unittest.mock import AsyncMock, patch
 
 
 class FuyaoEveningDataTests(unittest.TestCase):
@@ -137,3 +140,48 @@ class FuyaoEveningDataTests(unittest.TestCase):
         self.assertEqual(len(calls[9][1]['thscodes'].split(',')), 50)
         self.assertEqual(len(calls[10][1]['thscodes'].split(',')), 1)
         self.assertEqual(calls[11], ('get_a_share_auction_short_term_benchmark', {'date': '2026-12-04'}))
+
+    def test_snapshot_fetches_pages_with_bounded_concurrency_and_preserves_order(self):
+        active = 0
+        peak = 0
+
+        async def session(operation, endpoint=None, timeout_seconds=120):
+            async def call(name, arguments):
+                nonlocal active, peak
+                self.assertEqual(name, 'get_a_share_prices_snapshot')
+                active += 1
+                peak = max(peak, active)
+                try:
+                    await asyncio.sleep(0.015)
+                    return {'data': {'total': 5400, 'offset': arguments['offset'], 'item': []}}
+                finally:
+                    active -= 1
+            return await operation(call)
+
+        client = FuyaoMcpClient()
+        started = time.monotonic()
+        with patch.object(client, '_with_session', side_effect=session):
+            snapshot = client.collect_market_snapshot()
+        elapsed = time.monotonic() - started
+
+        pages = snapshot['pages']
+        self.assertEqual(len(pages), 54)
+        self.assertEqual([page['data']['offset'] for page in pages], list(range(0, 5400, 100)))
+        self.assertEqual(peak, client.snapshot_concurrency)
+        # 54 页每页 15ms：串行约 0.81s，5 并发应显著低于 0.45s
+        self.assertLess(elapsed, 0.45)
+
+    def test_index_nullable_adjust_preserves_payload_and_checks_price_fields(self):
+        schema = {'type': 'object', 'properties': {'data': {'type': 'object', 'properties': {
+            'adjust': {'type': 'string'}, 'item': {'type': 'array', 'items': {'type': 'object',
+                'properties': {'close_price': {'type': 'number'}, 'date_ms': {'type': 'integer'}}}}}}}}
+        envelope = {'code': 0, 'data': {'adjust': None, 'item': [{'close_price': 3800, 'date_ms': 1796313600000}]}}
+        session = AsyncMock()
+        session.send_request.return_value = types.CallToolResult(content=[], structuredContent=envelope)
+        result = asyncio.run(FuyaoMcpClient._call_index_history(session, 'get_a_share_index_prices_historical', {}, schema))
+        self.assertIsNone(result.structuredContent['data']['adjust'])
+        self.assertEqual(schema['properties']['data']['properties']['adjust']['type'], 'string')
+        envelope['data']['item'][0]['close_price'] = 'invalid-price'
+        session.send_request.return_value = types.CallToolResult(content=[], structuredContent=envelope)
+        with self.assertRaisesRegex(RuntimeError, '字段格式错误'):
+            asyncio.run(FuyaoMcpClient._call_index_history(session, 'get_a_share_index_prices_historical', {}, schema))
